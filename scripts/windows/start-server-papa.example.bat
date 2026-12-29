@@ -77,7 +77,7 @@ if (-not (Test-Path $tokenPath)) {
   Write-Error 'Push-Token fehlt. Einmalig start-server.bat --configure ausfuehren.'
   exit 2
 }
-$secureToken = ConvertTo-SecureString (Get-Content -Raw $tokenPath)
+$secureToken = ConvertTo-SecureString ((Get-Content -Raw $tokenPath).Trim())
 $tokenPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
 try {
   $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPtr)
@@ -126,7 +126,7 @@ while ($true) {
     }
 
     $slots = Invoke-RestMethod -Uri "http://127.0.0.1:9931/slots?model=$model" -TimeoutSec 5
-    $prometheus = (Invoke-WebRequest -Uri "http://127.0.0.1:9931/metrics?model=$model" -TimeoutSec 5).Content
+    $prometheus = (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:9931/metrics?model=$model" -TimeoutSec 5).Content
     $counters = @{
       promptTokens = Get-PrometheusCounter $prometheus 'prompt_tokens_total'
       promptSeconds = Get-PrometheusCounter $prometheus 'prompt_seconds_total'

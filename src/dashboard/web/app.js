@@ -158,6 +158,17 @@ function modelCard(target, instance) {
   const outputRate = active
     ? instance.generation_tokens_per_second
     : (instance.generation_tokens_per_second || lastRun?.output?.rate);
+  const progressFraction = progressMatch ? Number(progressMatch[2]) : null;
+  const promptTotal = prompt > 0
+    ? prompt
+    : (progressFraction > 0 && progressFraction <= 1
+      ? Math.round(processedNow / progressFraction)
+      : 0);
+  const prefillActive = active && state === "PREFILL";
+  const numericPromptRate = Number(promptRate);
+  const etaSeconds = prefillActive && promptTotal > 0 && numericPromptRate > 0
+    ? Math.max(0, (promptTotal - processedNow) / numericPromptRate)
+    : null;
   const used = Math.min(context, active
     ? Number(instance.cached_tokens || 0) + processedNow + generated
     : 0);
@@ -242,11 +253,21 @@ function modelCard(target, instance) {
   const slotTop = document.createElement("div");
   slotTop.className = "slot-top";
   const slotState = document.createElement("strong");
-  slotState.textContent = `Slot ${safeText(instance.slot_id ?? "—")} · ${state}`;
+  slotState.textContent = prefillActive && progressFraction !== null
+    ? `Slot ${safeText(instance.slot_id ?? "—")} · PREFILL (${Math.round(progressFraction * 100)}%)`
+    : `Slot ${safeText(instance.slot_id ?? "—")} · ${state}`;
   const slotSpeed = document.createElement("span");
-  slotSpeed.textContent = rate(
-    instance.generation_tokens_per_second || promptRate,
-  );
+  if (etaSeconds !== null && Number.isFinite(etaSeconds)) {
+    const eta = etaSeconds.toLocaleString("de-DE", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    });
+    slotSpeed.textContent = `ETA: ${eta} s (${number(promptRate)} t/s)`;
+  } else {
+    slotSpeed.textContent = rate(
+      instance.generation_tokens_per_second || promptRate,
+    );
+  }
   slotTop.append(slotState, slotSpeed);
   const slotTrack = document.createElement("div");
   slotTrack.className = "progress-track large";
