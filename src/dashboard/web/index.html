@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Lokal LLM Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <p class="eyebrow">Lokale Inferenz</p>
+      <h1>LLM Dashboard</h1>
+    </div>
+    <div id="connection" class="connection"><span class="dot"></span>Verbinde …</div>
+  </header>
+  <main>
+    <section>
+      <div class="section-heading">
+        <h2>Server</h2><span id="target-count" class="muted"></span>
+      </div>
+      <div id="targets" class="target-grid"></div>
+    </section>
+    <section>
+      <div class="section-heading">
+        <h2>Live-Logs</h2>
+        <label class="filter">Ziel
+          <select id="host-filter"><option value="">Alle Ziele</option></select>
+        </label>
+      </div>
+      <div id="logs" class="logs" aria-live="polite"></div>
+    </section>
+  </main>
+  <footer>Push-Dashboard · keine zentrale Abfrage der LLM-Server</footer>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

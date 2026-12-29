@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.coverage
+*.py[cod]
+.env
+config/targets.toml
+data/
+*.spool.sqlite3
+*.spool.sqlite3-shm
+*.spool.sqlite3-wal
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal

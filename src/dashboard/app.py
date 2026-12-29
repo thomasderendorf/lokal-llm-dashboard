@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
+import ipaddress
+import json
+import logging
+import mimetypes
+import os
+from pathlib import Path
+import socketserver
+import ssl
+import threading
+import tomllib
+from urllib.parse import parse_qs, urlparse
+
+from dashboard.config import settings
+from dashboard.storage import Store
+from dashboard.syslog import decode_octet_counted, parse_syslog
+
+logger = logging.getLogger("lokal-llm-dashboard")
+store = Store(settings.database)
+MAX_METRIC_BODY = 256 * 1024
+MAX_SYSLOG_FRAME = 1_048_576
+WEB_DIR = Path(__file__).parent / "web"
+
+
+def configured_targets() -> list[dict]:
+    if not settings.targets.exists():
+        return []
+    with settings.targets.open("rb") as config_file:
+        config = tomllib.load(config_file)
+    return [item for item in config.get("targets", []) if item.get("enabled", True)]
+
+
+def configured_syslog_hosts() -> set[str]:
+    hosts: set[str] = set()
+    for target in configured_targets():
+        hosts.add(str(target.get("hostname", "")).casefold())
+        hosts.add(str(target.get("id", "")).casefold())
+        hosts.update(str(alias).casefold() for alias in target.get("aliases", []))
+    return hosts - {""}
+
+
+class SyslogHandler(socketserver.StreamRequestHandler):
+    def handle(self) -> None:
+        buffer = bytearray()
+        while True:
+            try:
+                chunk = self.request.recv(16_384)
+                if not chunk:
+                    return
+                buffer.extend(chunk)
+                if len(buffer) > MAX_SYSLOG_FRAME * 2:
+                    logger.warning("Syslog-Pufferlimit ueberschritten; Verbindung beendet")
+                    return
+                for raw in decode_octet_counted(buffer):
+                    message = parse_syslog(raw)
+                    if message.hostname.casefold() not in configured_syslog_hosts():
+                        logger.warning("Syslog von nicht konfiguriertem Host verworfen: %s",
+                                       message.hostname)
+                        continue
+                    store.add_log(message.hostname, message.app_name, message.severity,
+                                  message.message, message.raw, message.event_time)
+            except (ConnectionError, OSError):
+                return
+            except Exception:
+                logger.exception("Syslog-Meldung konnte nicht gespeichert werden")
+
+
+class SyslogServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 64
+
+    def __init__(self, address, handler):
+        super().__init__(address, handler)
+        cert = os.getenv("LLD_SYSLOG_TLS_CERT")
+        key = os.getenv("LLD_SYSLOG_TLS_KEY")
+        if bool(cert) != bool(key):
+            raise RuntimeError("LLD_SYSLOG_TLS_CERT und LLD_SYSLOG_TLS_KEY muessen gemeinsam gesetzt sein")
+        client_ca = os.getenv("LLD_SYSLOG_CLIENT_CA")
+        if client_ca and not (cert and key):
+            raise RuntimeError("Client-CA setzt TLS-Zertifikat und Schluessel voraus")
+        self.tls_context = None
+        if cert and key:
+            context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            context.load_cert_chain(certfile=cert, keyfile=key)
+            if client_ca:
+                context.load_verify_locations(cafile=client_ca)
+                context.verify_mode = ssl.CERT_REQUIRED
+            self.tls_context = context
+
+    def get_request(self):
+        request, client_address = super().get_request()
+        if self.tls_context:
+            request.settimeout(10)
+            request = self.tls_context.wrap_socket(request, server_side=True)
+            request.settimeout(60)
+        return request, client_address
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    server_version = "lokal-llm-dashboard"
+    sys_version = ""
+
+    def log_message(self, fmt: str, *args) -> None:
+        logger.info("%s - %s", self.client_address[0], fmt % args)
+
+    def send_json(self, status: int, value) -> None:
+        body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def client_is_allowed(self, *, local_metrics_push: bool = False) -> bool:
+        try:
+            address = ipaddress.ip_address(self.client_address[0])
+        except ValueError:
+            return False
+        if address.version != 4:
+            return False
+        if local_metrics_push and address.is_loopback:
+            return True
+        return any(address in network for network in settings.allowed_ipv4_cidrs)
+
+    def do_GET(self) -> None:
+        if not self.client_is_allowed():
+            self.send_json(403, {"detail": "Quell-IP ist nicht zugelassen"})
+            return
+        parsed = urlparse(self.path)
+        if parsed.path == "/healthz":
+            self.send_json(200, {"status": "ok"})
+        elif parsed.path == "/api/v1/targets":
+            latest = {item["target"]: item for item in store.latest_metrics()}
+            self.send_json(200, [
+                {**target, "metrics": latest.get(target["id"])}
+                for target in configured_targets()
+            ])
+        elif parsed.path == "/api/v1/logs":
+            query = parse_qs(parsed.query)
+            try:
+                limit = max(1, min(int(query.get("limit", ["100"])[0]), 500))
+            except ValueError:
+                self.send_json(400, {"detail": "Ungueltiger limit-Wert"})
+                return
+            hostname = query.get("hostname", [None])[0]
+            self.send_json(200, store.recent_logs(limit, hostname))
+        elif parsed.path == "/":
+            self.send_file(WEB_DIR / "index.html")
+        elif parsed.path.startswith("/static/"):
+            relative = parsed.path.removeprefix("/static/")
+            requested = (WEB_DIR / relative).resolve()
+            if WEB_DIR.resolve() not in requested.parents:
+                self.send_json(404, {"detail": "Nicht gefunden"})
+                return
+            self.send_file(requested)
+        else:
+            self.send_json(404, {"detail": "Nicht gefunden"})
+
+    def send_file(self, path: Path) -> None:
+        try:
+            body = path.read_bytes()
+        except (OSError, IsADirectoryError):
+            self.send_json(404, {"detail": "Nicht gefunden"})
+            return
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if content_type.startswith("text/") or content_type == "application/javascript":
+            content_type += "; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        if urlparse(self.path).path != "/api/v1/metrics":
+            self.send_json(404, {"detail": "Nicht gefunden"})
+            return
+        if not self.client_is_allowed(local_metrics_push=True):
+            self.send_json(403, {"detail": "Quell-IP ist nicht zugelassen"})
+            return
+        if not settings.push_token:
+            self.send_json(503, {"detail": "Metrik-Push ist nicht konfiguriert"})
+            return
+        authorization = self.headers.get("Authorization", "")
+        if not hmac.compare_digest(authorization, f"Bearer {settings.push_token}"):
+            self.send_json(401, {"detail": "Ungueltiges Bearer-Token"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_json(400, {"detail": "Ungueltige Content-Length"})
+            return
+        if not 0 < length <= MAX_METRIC_BODY:
+            self.send_json(413, {"detail": "Payloadgroesse ungueltig"})
+            return
+        try:
+            payload = json.loads(self.rfile.read(length))
+            if (
+                not isinstance(payload, dict)
+                or payload.get("schema_version") != 1
+                or not isinstance(payload.get("target"), str)
+                or not isinstance(payload.get("instances", []), list)
+                or len(payload.get("instances", [])) > 64
+                or not all(isinstance(item, dict) for item in payload.get("instances", []))
+            ):
+                raise ValueError("Ungueltiges Schema")
+            target = payload["target"]
+            if not target or len(target) > 128 or not all(
+                char.isalnum() or char in "_.-" for char in target
+            ):
+                raise ValueError("Ungueltige Ziel-ID")
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, KeyError):
+            self.send_json(422, {"detail": "Ungueltige Metrik-Payload"})
+            return
+        known_ids = {item.get("id") for item in configured_targets()}
+        if target not in known_ids:
+            self.send_json(403, {"detail": "Ziel ist nicht konfiguriert"})
+            return
+        row_id = store.add_metrics(target, payload)
+        self.send_json(202, {"accepted": True, "id": row_id})
+
+
+def run() -> None:
+    logging.basicConfig(level=os.getenv("LLD_LOG_LEVEL", "INFO"))
+    store.initialize()
+    syslog_server = SyslogServer((settings.syslog_host, settings.syslog_port), SyslogHandler)
+    syslog_thread = threading.Thread(target=syslog_server.serve_forever, daemon=True)
+    syslog_thread.start()
+    http_server = ThreadingHTTPServer((settings.host, settings.port), DashboardHandler)
+    http_server.daemon_threads = True
+    logger.info("Dashboard lauscht auf http://%s:%s", settings.host, settings.port)
+    transport = "Syslog/TLS" if syslog_server.tls_context else "Syslog/TCP"
+    logger.info("%s lauscht auf %s:%s", transport, settings.syslog_host, settings.syslog_port)
+    try:
+        http_server.serve_forever()
+    except KeyboardInterrupt:
+        logger.info("Beende Dashboard")
+    finally:
+        http_server.server_close()
+        syslog_server.shutdown()
+        syslog_server.server_close()
+        syslog_thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    run()

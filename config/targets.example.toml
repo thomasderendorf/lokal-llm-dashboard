@@ -1,0 +1,18 @@
+# Beispielkonfiguration. Vor dem Betrieb kopieren und standortspezifisch
+# ausfuellen; die echte Datei config/targets.toml ist von Git ausgeschlossen.
+
+[[targets]]
+id = "llm-windows-01"
+name = "Windows LLM Server"
+hostname = "llm-windows-01.example.invalid"
+aliases = ["llm-windows-01"]
+enabled = true
+os = "windows"
+
+[[targets]]
+id = "llm-linux-01"
+name = "Linux LLM Server"
+hostname = "llm-linux-01.example.invalid"
+aliases = ["llm-linux-01"]
+enabled = true
+os = "linux"

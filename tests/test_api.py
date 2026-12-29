@@ -1,0 +1,139 @@
+import http.client
+import ipaddress
+import json
+import socket
+import tempfile
+import threading
+import time
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from dashboard import app as dashboard
+from dashboard.config import parse_ipv4_networks
+from dashboard.storage import Store
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        root = Path(self.temp_dir.name)
+        targets_file = root / "targets.toml"
+        targets_file.write_text(
+            '[[targets]]\nid="llm-windows-01"\nname="Windows LLM Server"\n'
+            'hostname="llm-windows-01.example.invalid"\nos="windows"\n',
+            encoding="utf-8",
+        )
+        self.store = Store(root / "dashboard.sqlite3")
+        self.store.initialize()
+        self.settings = replace(
+            dashboard.settings,
+            database=root / "dashboard.sqlite3",
+            targets=targets_file,
+            push_token="test-token",
+            allowed_ipv4_cidrs=(ipaddress.ip_network("127.0.0.1/32"),),
+        )
+        self.settings_patch = patch.object(dashboard, "settings", self.settings)
+        self.store_patch = patch.object(dashboard, "store", self.store)
+        self.settings_patch.start()
+        self.store_patch.start()
+        self.http_server = dashboard.ThreadingHTTPServer(
+            ("127.0.0.1", 0), dashboard.DashboardHandler
+        )
+        self.http_thread = threading.Thread(target=self.http_server.serve_forever)
+        self.http_thread.start()
+
+    def tearDown(self):
+        self.http_server.shutdown()
+        self.http_server.server_close()
+        self.http_thread.join(timeout=2)
+        self.store_patch.stop()
+        self.settings_patch.stop()
+        self.temp_dir.cleanup()
+
+    def request(self, method, path, body=None, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.http_server.server_port)
+        connection.request(method, path, body=body, headers=headers or {})
+        response = connection.getresponse()
+        result = response.status, response.read()
+        connection.close()
+        return result
+
+    def test_authenticated_metric_push_and_target_view(self):
+        payload = json.dumps({
+            "schema_version": 1,
+            "target": "llm-windows-01",
+            "instances": [{"model": "demo-model", "state": "busy"}],
+        })
+        status, _ = self.request(
+            "POST", "/api/v1/metrics", payload,
+            {"Authorization": "Bearer wrong", "Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 401)
+        status, _ = self.request(
+            "POST", "/api/v1/metrics", payload,
+            {"Authorization": "Bearer test-token", "Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 202)
+        status, body = self.request("GET", "/api/v1/targets")
+        self.assertEqual(status, 200)
+        self.assertIn(b"demo-model", body)
+
+    def test_unknown_syslog_host_is_not_accepted(self):
+        syslog_server = dashboard.SyslogServer(
+            ("127.0.0.1", 0), dashboard.SyslogHandler
+        )
+        thread = threading.Thread(target=syslog_server.serve_forever)
+        thread.start()
+        try:
+            message = b"<134>1 2026-12-29T09:00:00Z unknown-host llama-server 42 - - secret"
+            with socket.create_connection(syslog_server.server_address, timeout=2) as client:
+                client.sendall(str(len(message)).encode() + b" " + message)
+            time.sleep(0.05)
+            self.assertEqual(self.store.recent_logs(), [])
+        finally:
+            syslog_server.shutdown()
+            syslog_server.server_close()
+            thread.join(timeout=2)
+
+    def test_disallowed_ipv4_source_is_rejected(self):
+        restricted = replace(
+            self.settings,
+            allowed_ipv4_cidrs=(ipaddress.ip_network("192.0.2.0/24"),),
+        )
+        with patch.object(dashboard, "settings", restricted):
+            status, body = self.request("GET", "/")
+        self.assertEqual(status, 403)
+        self.assertIn("Quell-IP", body.decode())
+
+    def test_local_metrics_push_bypasses_cidr_but_requires_token(self):
+        restricted = replace(
+            self.settings,
+            allowed_ipv4_cidrs=(ipaddress.ip_network("192.0.2.0/24"),),
+        )
+        with patch.object(dashboard, "settings", restricted):
+            status, _ = self.request(
+                "POST",
+                "/api/v1/metrics",
+                json.dumps({"schema_version": 1, "target": "llm-windows-01", "instances": []}),
+                {"Authorization": "Bearer wrong", "Content-Type": "application/json"},
+            )
+        self.assertEqual(status, 401)
+
+    def test_ipv4_cidr_parser_rejects_ipv6_and_host_bits(self):
+        with self.assertRaises(ValueError):
+            parse_ipv4_networks("::/0")
+        with self.assertRaises(ValueError):
+            parse_ipv4_networks("192.0.2.1/24")
+        self.assertEqual(
+            parse_ipv4_networks("192.0.2.0/24, 0.0.0.0/0"),
+            (
+                ipaddress.ip_network("192.0.2.0/24"),
+                ipaddress.ip_network("0.0.0.0/0"),
+            ),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

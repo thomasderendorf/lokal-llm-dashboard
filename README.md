@@ -1,0 +1,107 @@
+# lokal-llm-dashboard
+
+Lokales Dashboard fuer llama.cpp-Server. Die Anwendung ist als eigenstaendiges
+Projekt angelegt und nimmt Daten entgegen, statt LLM-Server zentral auszulesen.
+
+## Datenfluss
+
+- Logzeilen werden vom jeweiligen Server aktiv per Syslog/TCP an den
+  Syslog-Empfaenger gesendet.
+- Slot-Telemetrie wird vom jeweiligen Server beziehungsweise einem lokalen
+  Sender an `POST /api/v1/metrics` gepusht.
+- Die Weboberflaeche liest ausschliesslich die lokal gespeicherten Daten.
+- Das Beispielprofil zeigt je ein Windows- und Linux-Ziel; reale Ziele bleiben
+  ausschliesslich in der lokalen, ignorierten Konfiguration.
+
+Der HTTP-Empfaenger bindet standardmaessig nur an `127.0.0.1`. LAN-Betrieb
+erfordert eine explizite Bind-Adresse und eine IPv4-CIDR-Zulassungsliste. Diese
+Anwendungssperre ersetzt keine Firewall. HTTP und Syslog/TCP sind nicht fuer
+ein nicht vertrauenswuerdiges Netz geeignet.
+
+## Lokal starten
+
+Voraussetzung: Python 3.11 oder neuer.
+
+```sh
+test -e config/targets.toml || cp config/targets.example.toml config/targets.toml
+PYTHONPATH=src python -m dashboard.app
+```
+
+Dashboard: <http://127.0.0.1:8000>
+
+`LLD_ALLOWED_IPV4_CIDRS` ist eine kommaseparierte Liste von IPv4-Netzen in
+CIDR-Schreibweise. Standardmaessig ist nur `127.0.0.1/32` zugelassen.
+`0.0.0.0/0` erlaubt alle IPv4-Quellen. IPv6-Adressen werden abgewiesen.
+
+Die Beispielkonfiguration enthaelt keine echten Ziele. `config/targets.toml`,
+lokale Datenbankdateien und `.env` sind von Git ausgeschlossen.
+
+## Sender
+
+### Windows-Logzeilen
+
+`scripts/windows/start-llama-server.example.bat` zeigt, wie der Server als
+Unterprozess gestartet wird. Der Agent nimmt stdout und stderr entgegen,
+puffert voruebergehend in einer lokalen SQLite-Spooldatei und sendet
+RFC-5424-Meldungen mit RFC-6587-Framing ueber TLS an den Syslog-Empfaenger.
+Bei vollem Puffer werden die aeltesten Zeilen verworfen; nach einem
+Verbindungsabbruch kann eine Batch doppelt ankommen. Das Beispiel muss lokal
+mit Zielname, Installationspfaden und Serverzertifikat-CA angepasst werden.
+
+### Slot-Telemetrie
+
+Der lokale Agent fragt nur den eigenen llama.cpp-Slots-Endpunkt ab und sendet
+eine normalisierte Momentaufnahme an die Dashboard-API. Der Dashboard-Push
+muss HTTPS nutzen:
+
+```sh
+LLD_PUSH_TOKEN='aus sicherer Quelle' PYTHONPATH=src \
+python -m dashboard.metrics_agent \
+  --target-id llm-windows-01 \
+  --slots-url http://127.0.0.1:9931/slots \
+  --dashboard-ca-file /pfad/zur/internen-ca.pem \
+  --dashboard-url https://dashboard.example.invalid/api/v1/metrics
+```
+
+llama.cpp muss den Slots-Endpunkt bereitstellen (je nach Version/Startoption
+`--slots`). Mehrere lokale Endpunkte werden mit wiederholten `--slots-url`
+Argumenten in einem Ziel-Snapshot zusammengefasst; optionale `--model-name`
+Argumente folgen in derselben Reihenfolge. Prompt-/Antworttexte und
+API-Zugangstoken werden nicht in die Metrik-Payload uebernommen; Token-Zaehler
+zur Slot-Telemetrie werden gesendet.
+
+## Konfiguration
+
+| Variable | Standard | Zweck |
+|---|---|---|
+| `LLD_HOST` | `127.0.0.1` | HTTP-Bind-Adresse |
+| `LLD_PORT` | `8000` | HTTP-Port |
+| `LLD_ALLOWED_IPV4_CIDRS` | `127.0.0.1/32` | Kommaseparierte IPv4-CIDR-Zulassungsliste fuer HTTP |
+| `LLD_SYSLOG_HOST` | `127.0.0.1` | Syslog/TCP-Bind-Adresse |
+| `LLD_SYSLOG_PORT` | `5514` | Syslog/TCP-Port |
+| `LLD_DATABASE` | `data/dashboard.sqlite3` | SQLite-Datenbank |
+| `LLD_TARGETS` | `config/targets.toml` | Zielkonfiguration |
+| `LLD_PUSH_TOKEN` | nicht gesetzt | Bearer-Token fuer Metrik-Push |
+| `LLD_SYSLOG_TLS_CERT` / `LLD_SYSLOG_TLS_KEY` | nicht gesetzt | PEM-Zertifikat und Schluessel aktivieren Syslog/TLS |
+| `LLD_SYSLOG_CLIENT_CA` | nicht gesetzt | CA fuer verpflichtende Client-Zertifikate |
+
+Ohne `LLD_PUSH_TOKEN` weist der Metrik-Endpunkt Schreibzugriffe ab. Der
+Syslog-Empfaenger ist ohne TLS im Entwicklungsstand nur fuer lokale Tests
+gedacht. Wenn Client-CA gesetzt ist, muessen Syslog-Sender ein Client-
+Zertifikat vorweisen.
+
+## Testen
+
+```sh
+PYTHONPATH=src python -m unittest discover -s tests -v
+```
+
+## Datenformat und Grenzen
+
+Der Empfaenger bewahrt die rohe Syslog-Nachricht auf. Die Zuordnung zu einem
+konfigurierten Ziel geschieht anhand des Syslog-Hostnamens. Das Metrikformat
+ist versioniert und enthaelt den Zielnamen sowie die Slot-Daten.
+
+Die konkrete Weiterleitung aus den vorhandenen Linux-systemd-Units und die
+praktische Erprobung der Windows-Beispiel-BAT stehen vor einem Live-Rollout
+noch aus.
