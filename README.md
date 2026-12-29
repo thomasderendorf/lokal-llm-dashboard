@@ -9,7 +9,8 @@ Projekt angelegt und nimmt Daten entgegen, statt LLM-Server zentral auszulesen.
   Syslog-Empfaenger gesendet.
 - Slot-Telemetrie wird vom jeweiligen Server beziehungsweise einem lokalen
   Sender an `POST /api/v1/metrics` gepusht.
-- Die Weboberflaeche liest ausschliesslich die lokal gespeicherten Daten.
+- Die Weboberflaeche liest gespeicherte Zielmetriken und Logs; LPCache-Statistiken
+  werden fuer die Anzeige lesend vom konfigurierten LPCache-Endpunkt abgefragt.
 - Das Beispielprofil zeigt je ein Windows- und Linux-Ziel; reale Ziele bleiben
   ausschliesslich in der lokalen, ignorierten Konfiguration.
 
@@ -31,9 +32,11 @@ PYTHONPATH=src python -m dashboard.dev
 
 Dashboard: <http://127.0.0.1:8000>. Im Entwicklungsstart ist der Datenmodus
 standardmaessig „Live“; der Schalter oben rechts wechselt zwischen Live-API und
-lokaler statischer Datenbank. Die Live-API wird ausschliesslich lesend und nur
-fuer die Ziel- und Log-Endpunkte abgefragt. Der Modus bleibt lokal im Browser
-gespeichert. `.dev.env` enthaelt die lokale Quell-URL und wird nicht versioniert.
+lokaler statischer Datenbank. Die Live-API und LPCache-Statistiken werden
+ausschliesslich lesend abgefragt. Der Modus bleibt lokal im Browser gespeichert.
+`.dev.env` enthaelt lokale Quell-URLs und wird nicht versioniert. Der
+ausgelieferte Build verwendet immer die Live-Daten; der statische Datenmodus
+steht nur lokal zur Verfuegung.
 
 `LLD_ALLOWED_IPV4_CIDRS` ist eine kommaseparierte Liste von IPv4-Netzen in
 CIDR-Schreibweise. Standardmaessig ist nur `127.0.0.1/32` zugelassen.
@@ -100,6 +103,7 @@ zur Slot-Telemetrie werden gesendet.
 | `LLD_HTTPS_HOST` | deaktiviert | HTTPS-Bind-Adresse fuer Pushes aus dem LAN |
 | `LLD_HTTPS_PORT` | `8443` | HTTPS-Port |
 | `LLD_HTTPS_CERT` / `LLD_HTTPS_KEY` | nicht gesetzt | PEM-Zertifikat und Schluessel aktivieren HTTPS |
+| `LLD_LPCACHE_URL` | nicht gesetzt | LPCache-Basis-URL fuer Live-Statistiken und natives Dashboard |
 | `LLD_SYSLOG_TLS_CERT` / `LLD_SYSLOG_TLS_KEY` | nicht gesetzt | PEM-Zertifikat und Schluessel aktivieren Syslog/TLS |
 | `LLD_SYSLOG_CLIENT_CA` | nicht gesetzt | CA fuer verpflichtende Client-Zertifikate |
 

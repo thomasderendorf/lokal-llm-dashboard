@@ -35,6 +35,7 @@ class Settings:
     https_key: Path | None = None
     dev_mode: bool = False
     dev_live_url: str | None = None
+    lpcache_url: str | None = None
     dev_lpcache_url: str | None = None
 
     @classmethod
@@ -56,6 +57,7 @@ class Settings:
             https_key=Path(os.environ["LLD_HTTPS_KEY"]) if os.getenv("LLD_HTTPS_KEY") else None,
             dev_mode=os.getenv("LLD_DEV_MODE") == "1",
             dev_live_url=os.getenv("LLD_DEV_LIVE_URL"),
+            lpcache_url=os.getenv("LLD_LPCACHE_URL"),
             dev_lpcache_url=os.getenv("LLD_DEV_LPCACHE_URL"),
         )
 

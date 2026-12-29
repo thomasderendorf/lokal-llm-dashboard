@@ -174,10 +174,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_json(status, payload)
 
     def proxy_lpcache_stats(self) -> None:
-        if not settings.dev_lpcache_url:
-            self.send_json(503, {"detail": "LPCache-Live-Quelle ist lokal nicht konfiguriert"})
+        base_url = settings.lpcache_url or (
+            settings.dev_lpcache_url if settings.dev_mode else None
+        )
+        if not base_url:
+            self.send_json(503, {"detail": "LPCache-Quelle ist nicht konfiguriert"})
             return
-        base = urlparse(settings.dev_lpcache_url)
+        base = urlparse(base_url)
         if (
             base.scheme not in {"http", "https"}
             or not base.hostname
@@ -189,7 +192,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         ):
             self.send_json(503, {"detail": "LPCache-Live-URL ist ungueltig"})
             return
-        url = f"{settings.dev_lpcache_url.rstrip('/')}{LPCACHE_STATS_PATH}"
+        url = f"{base_url.rstrip('/')}{LPCACHE_STATS_PATH}"
         try:
             request = Request(url, headers={"Accept": "application/json"}, method="GET")
             with urlopen(request, timeout=5) as response:
@@ -232,22 +235,30 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(200, {"enabled": settings.dev_mode})
         elif parsed.path == "/api/v1/lpcache/stats":
             query = parse_qs(parsed.query)
-            if not settings.dev_mode or query.get("source") != ["live"]:
+            if settings.dev_mode and query.get("source") != ["live"]:
                 self.send_json(404, {"detail": "Nicht gefunden"})
-            elif not ipaddress.ip_address(self.client_address[0]).is_loopback:
+            elif settings.dev_mode and not ipaddress.ip_address(
+                self.client_address[0]
+            ).is_loopback:
                 self.send_json(403, {"detail": "LPCache-Live-Proxy ist nur lokal verfuegbar"})
             else:
                 self.proxy_lpcache_stats()
         elif parsed.path == "/api/v1/lpcache/dashboard-link":
             query = parse_qs(parsed.query)
-            if not settings.dev_mode or query.get("source") != ["live"]:
+            if settings.dev_mode and query.get("source") != ["live"]:
                 self.send_json(404, {"detail": "Nicht gefunden"})
-            elif not ipaddress.ip_address(self.client_address[0]).is_loopback:
+            elif settings.dev_mode and not ipaddress.ip_address(
+                self.client_address[0]
+            ).is_loopback:
                 self.send_json(403, {"detail": "LPCache-Live-Proxy ist nur lokal verfuegbar"})
-            elif not settings.dev_lpcache_url:
-                self.send_json(503, {"detail": "LPCache-Live-Quelle ist lokal nicht konfiguriert"})
             else:
-                base = urlparse(settings.dev_lpcache_url)
+                base_url = settings.lpcache_url or (
+                    settings.dev_lpcache_url if settings.dev_mode else None
+                )
+                if not base_url:
+                    self.send_json(503, {"detail": "LPCache-Quelle ist nicht konfiguriert"})
+                    return
+                base = urlparse(base_url)
                 if (
                     base.scheme not in {"http", "https"}
                     or not base.hostname
@@ -261,7 +272,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 else:
                     self.send_json(
                         200,
-                        {"url": f"{settings.dev_lpcache_url.rstrip('/')}/dashboard"},
+                        {"url": f"{base_url.rstrip('/')}/dashboard"},
                     )
         elif parsed.path == "/healthz":
             self.send_json(200, {"status": "ok"})
@@ -334,8 +345,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
         csp = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
-        if settings.dev_mode and settings.dev_lpcache_url:
-            base = urlparse(settings.dev_lpcache_url)
+        lpcache_url = settings.lpcache_url or (
+            settings.dev_lpcache_url if settings.dev_mode else None
+        )
+        if lpcache_url:
+            base = urlparse(lpcache_url)
             if (
                 base.scheme in {"http", "https"}
                 and base.hostname

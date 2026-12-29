@@ -597,10 +597,15 @@ async function fetchJson(path) {
 }
 
 async function loadLpcacheDashboardLink() {
-  if (!devModeEnabled) return;
+  if (devModeEnabled && dataMode !== "live") {
+    lpcacheOriginalLinkEl.hidden = true;
+    lpcacheNativeFrameEl.hidden = true;
+    lpcacheNativeUnavailableEl.hidden = true;
+    return;
+  }
   try {
     const url = new URL("/api/v1/lpcache/dashboard-link", window.location.origin);
-    url.searchParams.set("source", "live");
+    if (devModeEnabled) url.searchParams.set("source", "live");
     const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) throw new Error("LPCache-Dashboard-Link nicht verfügbar");
     const payload = await response.json();
@@ -687,7 +692,7 @@ async function refresh() {
     const [targets, logs, lpcacheStats] = await Promise.all([
       fetchJson("/api/v1/targets"),
       fetchJson("/api/v1/logs?limit=500"),
-      devModeEnabled && dataMode === "live"
+      !devModeEnabled || dataMode === "live"
         ? fetchJson("/api/v1/lpcache/stats").catch(() => null)
         : Promise.resolve(null),
     ]);
@@ -714,6 +719,7 @@ devDataModeEl.addEventListener("change", () => {
     // Der Modus bleibt fuer diese Sitzung auch ohne lokalen Speicher nutzbar.
   }
   selectedModel = "";
+  loadLpcacheDashboardLink();
   refresh();
 });
 

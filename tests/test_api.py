@@ -226,17 +226,41 @@ class ApiTests(unittest.TestCase):
             "http://live-lpcache.example.invalid:9931/dashboard/api/stats",
         )
 
-    def test_lpcache_stats_are_unavailable_outside_local_live_mode(self):
+    def test_lpcache_stats_are_unavailable_without_configuration_or_in_static_dev_mode(
+        self,
+    ):
         for live_settings, path in (
-            (replace(self.settings, dev_mode=False), "/api/v1/lpcache/stats?source=live"),
+            (replace(self.settings, dev_mode=False), "/api/v1/lpcache/stats"),
             (replace(self.settings, dev_mode=True), "/api/v1/lpcache/stats?source=static"),
         ):
             with patch.object(dashboard, "settings", live_settings), patch(
                 "dashboard.app.urlopen"
             ) as open_url:
                 status, _ = self.request("GET", path)
-            self.assertEqual(status, 404)
+            self.assertEqual(status, 503 if not live_settings.dev_mode else 404)
             open_url.assert_not_called()
+
+    def test_production_lpcache_stats_uses_configured_live_url(self):
+        live_settings = replace(
+            self.settings,
+            lpcache_url="http://lpcache.example.invalid:9931",
+        )
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.return_value = b'{"recent":[],"kv_cache":[]}'
+        with patch.object(dashboard, "settings", live_settings), patch(
+            "dashboard.app.urlopen", return_value=response
+        ) as open_url:
+            status, body = self.request("GET", "/api/v1/lpcache/stats")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"recent": [], "kv_cache": []})
+        request = open_url.call_args.args[0]
+        self.assertEqual(request.method, "GET")
+        self.assertEqual(
+            request.full_url,
+            "http://lpcache.example.invalid:9931/dashboard/api/stats",
+        )
 
     def test_lpcache_stats_rejects_urls_with_credentials(self):
         live_settings = replace(
@@ -252,7 +276,7 @@ class ApiTests(unittest.TestCase):
         self.assertIn("ungueltig", json.loads(body)["detail"])
         open_url.assert_not_called()
 
-    def test_dev_mode_exposes_only_configured_lpcache_dashboard_link(self):
+    def test_dev_mode_exposes_configured_lpcache_dashboard_link(self):
         live_settings = replace(
             self.settings,
             dev_mode=True,
@@ -268,21 +292,23 @@ class ApiTests(unittest.TestCase):
             "http://live-lpcache.example.invalid:9931/dashboard",
         )
 
-    def test_lpcache_dashboard_link_is_not_available_in_production(self):
-        with patch.object(dashboard, "settings", self.settings), patch(
-            "dashboard.app.urlopen"
-        ) as open_url:
-            status, _ = self.request(
-                "GET", "/api/v1/lpcache/dashboard-link?source=live"
-            )
-        self.assertEqual(status, 404)
-        open_url.assert_not_called()
-
-    def test_dev_content_security_policy_allows_only_configured_lpcache_frame(self):
+    def test_production_exposes_configured_lpcache_dashboard_link(self):
         live_settings = replace(
             self.settings,
-            dev_mode=True,
-            dev_lpcache_url="http://live-lpcache.example.invalid:9931",
+            lpcache_url="http://lpcache.example.invalid:9931",
+        )
+        with patch.object(dashboard, "settings", live_settings):
+            status, body = self.request("GET", "/api/v1/lpcache/dashboard-link")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            json.loads(body)["url"],
+            "http://lpcache.example.invalid:9931/dashboard",
+        )
+
+    def test_content_security_policy_allows_configured_lpcache_frame(self):
+        live_settings = replace(
+            self.settings,
+            lpcache_url="http://lpcache.example.invalid:9931",
         )
         with patch.object(dashboard, "settings", live_settings):
             connection = http.client.HTTPConnection(
@@ -294,7 +320,7 @@ class ApiTests(unittest.TestCase):
             csp = response.getheader("Content-Security-Policy")
             connection.close()
         self.assertIn(
-            "frame-src 'self' http://live-lpcache.example.invalid:9931", csp
+            "frame-src 'self' http://lpcache.example.invalid:9931", csp
         )
 
     def test_dev_mode_without_live_url_returns_service_unavailable(self):
