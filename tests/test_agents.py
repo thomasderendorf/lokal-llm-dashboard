@@ -50,6 +50,7 @@ class AgentTests(unittest.TestCase):
         slots[1]["n_prompt_tokens_processed"] = 40
         slots[1]["next_token"] = [{"n_decoded": 10}]
         updated = normalizer.normalize(slots, "model-name", now=3.0)
+        self.assertEqual(updated[1]["state"], "generating")
         self.assertEqual(updated[1]["prompt_tokens_per_second"], 10.0)
         self.assertEqual(updated[1]["generation_tokens_per_second"], 5.0)
 

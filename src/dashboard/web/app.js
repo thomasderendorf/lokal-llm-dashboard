@@ -330,7 +330,8 @@ async function refreshLogs() {
 
 function renderLogs(logs) {
   logsEl.replaceChildren();
-  if (!logs.length) {
+  const visibleLogs = logs.filter(item => String(item.message ?? "").trim().length > 0);
+  if (!visibleLogs.length) {
     const empty = document.createElement("p");
     empty.className = "empty log-empty";
     empty.textContent = selectedModel
@@ -339,7 +340,7 @@ function renderLogs(logs) {
     logsEl.append(empty);
     return;
   }
-  for (const item of logs) {
+  for (const item of visibleLogs) {
     const row = document.createElement("div");
     row.className = "log-line";
     const time = document.createElement("time");

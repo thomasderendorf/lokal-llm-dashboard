@@ -32,6 +32,22 @@ class WindowsSenderTests(unittest.TestCase):
             source,
         )
 
+    def test_sender_prioritizes_generation_and_skips_blank_log_lines(self):
+        source = SENDER_TEMPLATE.read_text(encoding="utf-8")
+
+        generating = source.index(
+            "elseif ($null -ne $decoded -and $decoded -gt 0) { 'generating' }"
+        )
+        prefill = source.index(
+            "elseif ($null -ne $prompt -and $null -ne $done -and $done -lt $prompt) "
+            "{ 'prefill' }"
+        )
+        self.assertLess(generating, prefill)
+        self.assertIn(
+            "if ([string]::IsNullOrWhiteSpace($line)) { continue }",
+            source,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

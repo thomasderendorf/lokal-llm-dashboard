@@ -133,6 +133,7 @@ while ($true) {
         $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8, $true, 4096, $true)
         try {
           while (($line = $reader.ReadLine()) -ne $null) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
             $pending.Add(@{
               app_name = $appName
               severity = 6
@@ -182,6 +183,7 @@ while ($true) {
         $next = @($slot.next_token | Select-Object -First 1)
         $decoded = if ($next.Count -gt 0) { $next[0].n_decoded } else { $slot.n_decoded }
         $state = if (-not $processing) { 'idle' }
+          elseif ($null -ne $decoded -and $decoded -gt 0) { 'generating' }
           elseif ($null -ne $prompt -and $null -ne $done -and $done -lt $prompt) { 'prefill' }
           else { 'generating' }
         @{

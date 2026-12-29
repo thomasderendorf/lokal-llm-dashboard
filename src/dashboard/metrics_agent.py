@@ -58,6 +58,8 @@ class SlotNormalizer:
             processing = bool(slot.get("is_processing", False))
             if not processing:
                 state = "idle"
+            elif isinstance(n_decoded, (int, float)) and n_decoded > 0:
+                state = "generating"
             elif isinstance(n_prompt, (int, float)) and isinstance(n_processed, (int, float)) and n_processed < n_prompt:
                 state = "prefill"
             else:
