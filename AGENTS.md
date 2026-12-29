@@ -4,10 +4,26 @@
 - Dieses Projekt ist eigenstaendig; standortspezifische IPs, Hostnamen,
   Zugangsdaten und Zertifikate gehoeren nicht in Git.
 - Vor jeder Aenderung Anforderungen und bestehende Struktur pruefen.
-- Keine Live-Systeme aendern oder Dienste im LAN oeffnen, ohne einen
-  gesonderten, bestaetigten Plan.
+- Entwicklung und Vorschau finden auf dem Software-Lab-Host im lokalen
+  Dashboard-Checkout statt. Die produktive Instanz bleibt bis zum vereinbarten
+  Abschluss unangetastet.
+- Fuer Entwicklung und Vorschau duerfen die laufend aktualisierten Live-Metriken
+  und Logs des Dashboards lesend verwendet werden. Zugangsdaten und
+  standortspezifische Verbindungsdaten gehoeren nicht in Git.
+- Ziel und bei Bedarf Mockup werden zuerst gemeinsam abgestimmt. Danach gilt
+  ein bestaetigter Arbeitsplan fuer Umsetzung, Tests und den abschliessenden
+  Rollout auf 901. Zwischenfreigaben sind nicht noetig, solange Umfang und
+  Vorgehen unveraendert bleiben; bei echten Unklarheiten oder einer
+  Umfangsaenderung wird angehalten und nachgefragt.
+- Fuer Entwicklungs- und Funktionstests duerfen ohne weitere Rueckfrage
+  begrenzte Testaufrufe an die verfuegbaren LLMs gesendet werden. Dabei keine
+  privaten oder produktiven Nutzerdaten verwenden.
+- Aenderungen an Live-Systemen und Rollouts erfolgen erst nach Freigabe des
+  Arbeitsplans und erfolgreicher Pruefung.
 - Tests fuer Parser, API und Konfiguration bei jeder passenden Aenderung
   ausfuehren.
+- Aenderungen je Vorhaben gebuendelt abschliessen und als einen Commit
+  vorbereiten. Die uebergeordnete Commit-Bestaetigungsregel bleibt gueltig.
 - Roh-Logzeilen nicht verwerfen oder ungefragt umformulieren. Speicherung und
   Anzeige muessen die eingegangene Meldung erhalten.
 - Keine Chat-API-Anfragen oder Modellantworten zentral abfragen. Logzeilen
