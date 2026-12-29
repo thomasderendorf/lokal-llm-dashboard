@@ -37,6 +37,19 @@ function rate(value) {
     : "—";
 }
 
+function formatEta(seconds) {
+  let remaining = Math.max(0, Math.ceil(seconds));
+  const hours = Math.floor(remaining / 3600);
+  remaining %= 3600;
+  const minutes = Math.floor(remaining / 60);
+  const secs = remaining % 60;
+  return [
+    hours > 0 ? `${hours}h` : "",
+    minutes > 0 ? `${minutes}m` : "",
+    `${secs}s`,
+  ].filter(Boolean).join(" ");
+}
+
 function messageSeverityLevel(item) {
   const message = safeText(item.message);
   if (hasStructuredError(message)) return 3;
@@ -525,11 +538,7 @@ function modelCard(target, instance) {
     : `Slot ${safeText(instance.slot_id ?? "—")} · ${state}`;
   const slotSpeed = document.createElement("span");
   if (etaSeconds !== null && Number.isFinite(etaSeconds)) {
-    const eta = etaSeconds.toLocaleString("de-DE", {
-      minimumFractionDigits: 1,
-      maximumFractionDigits: 1,
-    });
-    slotSpeed.textContent = `ETA: ${eta} s (${number(promptRate)} t/s)`;
+    slotSpeed.textContent = `ETA: ${formatEta(etaSeconds)} (${number(promptRate)} t/s)`;
   } else {
     slotSpeed.textContent = rate(
       instance.generation_tokens_per_second || promptRate,
