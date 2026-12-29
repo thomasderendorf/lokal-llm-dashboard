@@ -12,8 +12,8 @@ def load_local_live_url() -> None:
         return
     for line in lines:
         key, separator, value = line.partition("=")
-        if separator and key.strip() == "LLD_DEV_LIVE_URL":
-            os.environ.setdefault("LLD_DEV_LIVE_URL", value.strip().strip("\"'"))
+        if separator and key.strip() in {"LLD_DEV_LIVE_URL", "LLD_DEV_LPCACHE_URL"}:
+            os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
 
 def main() -> None:

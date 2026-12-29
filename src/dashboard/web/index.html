@@ -25,42 +25,82 @@
     </div>
   </header>
 
+  <nav class="view-tabs" role="tablist" aria-label="Dashboard-Ansichten">
+    <button id="tab-overview" class="view-tab" type="button" role="tab"
+            aria-selected="true" aria-controls="overview-panel" tabindex="0"
+            data-view-tab="overview">Modelle &amp; Logs</button>
+    <button id="tab-lpcache" class="view-tab" type="button" role="tab"
+            aria-selected="false" aria-controls="lpcache-panel" tabindex="-1"
+            data-view-tab="lpcache">LPCache</button>
+    <button id="tab-lpcache-native" class="view-tab view-tab-native" type="button" role="tab"
+            aria-selected="false" aria-controls="lpcache-native-panel" tabindex="-1"
+            data-view-tab="lpcache-native">LPCache Nativ</button>
+  </nav>
+
   <main>
-    <div class="legend-strip">
-      <div class="legend-items">
-        <span class="legend-item"><i class="dot-sq cached"></i>Cache-Tokens</span>
-        <span class="legend-item"><i class="dot-sq computed"></i>Verarbeitete Tokens</span>
-        <span class="legend-item"><i class="dot-sq pending"></i>Freier Kontext</span>
+    <div id="overview-panel" class="tab-panel" role="tabpanel"
+         aria-labelledby="tab-overview" tabindex="0">
+      <div class="legend-strip">
+        <div class="legend-items">
+          <span class="legend-item"><i class="dot-sq cached"></i>Cache-Tokens</span>
+          <span class="legend-item"><i class="dot-sq computed"></i>Verarbeitete Tokens</span>
+          <span class="legend-item"><i class="dot-sq pending"></i>Freier Kontext</span>
+        </div>
+        <span class="legend-tip">Tipp: Klick auf eine Modell-Karte filtert den Live-Logstrom.</span>
       </div>
-      <span class="legend-tip">Tipp: Klick auf eine Modell-Karte filtert den Live-Logstrom.</span>
+
+      <section aria-label="LLM-Modelle">
+        <div id="models" class="models-grid"></div>
+        <p id="no-models" class="empty" hidden>Warte auf Slot-Telemetrie.</p>
+      </section>
+
+      <section class="card errors-card" aria-labelledby="errors-title">
+        <div class="card-header">
+          <h2 id="errors-title" class="section-title">Fehler &amp; Warnungen im Log (Neueste oben)</h2>
+          <span id="error-count" class="mono count-label">0 Einträge</span>
+        </div>
+        <div id="errors" class="errors-list" aria-live="polite"></div>
+      </section>
+
+      <section class="card log-card" aria-labelledby="logs-title">
+        <div class="card-header log-heading">
+          <div class="log-title-group">
+            <h2 id="logs-title" class="section-title">Live Log-Stream (Neueste oben)</h2>
+            <span id="log-filter-status" class="count-label">Filter: Alle Modelle</span>
+          </div>
+          <label class="model-filter">Modell
+            <select id="model-filter" aria-label="Log-Modell filtern">
+              <option value="">Alle Modelle anzeigen</option>
+            </select>
+          </label>
+        </div>
+        <div id="logs" class="logs" aria-live="polite"></div>
+      </section>
     </div>
 
-    <section aria-label="LLM-Modelle">
-      <div id="models" class="models-grid"></div>
-      <p id="no-models" class="empty" hidden>Warte auf Slot-Telemetrie.</p>
+    <section id="lpcache-panel" class="tab-panel lpcache-panel" role="tabpanel"
+             aria-labelledby="tab-lpcache" tabindex="0" hidden>
+      <div class="lpcache-tab-heading">
+        <h2 class="section-title">LPCache-Metriken je Modell</h2>
+        <p>Cache-Kennzahlen und Zugriffe getrennt nach gecachtem Modell.</p>
+      </div>
+      <div id="lpcache-models" class="lpcache-models"></div>
     </section>
 
-    <section class="card errors-card" aria-labelledby="errors-title">
-      <div class="card-header">
-        <h2 id="errors-title" class="section-title">Fehler im Log (Neueste oben)</h2>
-        <span id="error-count" class="mono count-label">0 Einträge</span>
+    <section id="lpcache-native-panel" class="tab-panel lpcache-native-panel"
+             role="tabpanel" aria-labelledby="tab-lpcache-native" tabindex="0" hidden>
+      <div class="lpcache-tab-heading">
+        <h2 class="section-title">Originales LPCache-Dashboard</h2>
+        <p id="lpcache-native-unavailable" hidden>
+          Das native LPCache-Dashboard ist in dieser Umgebung nicht erreichbar.
+        </p>
+        <a id="lpcache-original-link" class="lpcache-original-link"
+           target="_blank" rel="noopener noreferrer" hidden>
+          In neuem Tab öffnen ↗
+        </a>
       </div>
-      <div id="errors" class="errors-list" aria-live="polite"></div>
-    </section>
-
-    <section class="card log-card" aria-labelledby="logs-title">
-      <div class="card-header log-heading">
-        <div class="log-title-group">
-          <h2 id="logs-title" class="section-title">Live Log-Stream (Neueste oben)</h2>
-          <span id="log-filter-status" class="count-label">Filter: Alle Modelle</span>
-        </div>
-        <label class="model-filter">Modell
-          <select id="model-filter" aria-label="Log-Modell filtern">
-            <option value="">Alle Modelle anzeigen</option>
-          </select>
-        </label>
-      </div>
-      <div id="logs" class="logs" aria-live="polite"></div>
+      <iframe id="lpcache-native-frame" class="lpcache-native-frame"
+              title="Natives LPCache-Dashboard" loading="lazy" hidden></iframe>
     </section>
   </main>
   <footer>Push-Dashboard · keine zentrale Abfrage der LLM-Server</footer>

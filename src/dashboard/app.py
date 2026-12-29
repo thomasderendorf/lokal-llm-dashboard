@@ -28,6 +28,7 @@ MAX_LOG_BODY = 512 * 1024
 MAX_SYSLOG_FRAME = 1_048_576
 MAX_LIVE_API_RESPONSE = 2 * 1024 * 1024
 LIVE_API_PATHS = {"/api/v1/targets", "/api/v1/logs"}
+LPCACHE_STATS_PATH = "/dashboard/api/stats"
 WEB_DIR = Path(__file__).parent / "web"
 
 
@@ -172,6 +173,45 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         self.send_json(status, payload)
 
+    def proxy_lpcache_stats(self) -> None:
+        if not settings.dev_lpcache_url:
+            self.send_json(503, {"detail": "LPCache-Live-Quelle ist lokal nicht konfiguriert"})
+            return
+        base = urlparse(settings.dev_lpcache_url)
+        if (
+            base.scheme not in {"http", "https"}
+            or not base.hostname
+            or base.username
+            or base.password
+            or base.path not in {"", "/"}
+            or base.query
+            or base.fragment
+        ):
+            self.send_json(503, {"detail": "LPCache-Live-URL ist ungueltig"})
+            return
+        url = f"{settings.dev_lpcache_url.rstrip('/')}{LPCACHE_STATS_PATH}"
+        try:
+            request = Request(url, headers={"Accept": "application/json"}, method="GET")
+            with urlopen(request, timeout=5) as response:
+                body = response.read(MAX_LIVE_API_RESPONSE + 1)
+                status = response.status
+        except HTTPError as error:
+            self.send_json(error.code, {"detail": "LPCache hat die Anfrage abgelehnt"})
+            return
+        except (OSError, URLError, TimeoutError, ValueError) as error:
+            logger.warning("LPCache-Statistik nicht erreichbar: %s", error)
+            self.send_json(502, {"detail": "LPCache-Live-Quelle ist nicht erreichbar"})
+            return
+        if len(body) > MAX_LIVE_API_RESPONSE:
+            self.send_json(502, {"detail": "LPCache-Antwort ist zu gross"})
+            return
+        try:
+            payload = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json(502, {"detail": "LPCache lieferte keine gueltige JSON-Antwort"})
+            return
+        self.send_json(status, payload)
+
     def client_is_allowed(self, *, local_metrics_push: bool = False) -> bool:
         try:
             address = ipaddress.ip_address(self.client_address[0])
@@ -190,6 +230,39 @@ class DashboardHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/api/v1/dev-mode":
             self.send_json(200, {"enabled": settings.dev_mode})
+        elif parsed.path == "/api/v1/lpcache/stats":
+            query = parse_qs(parsed.query)
+            if not settings.dev_mode or query.get("source") != ["live"]:
+                self.send_json(404, {"detail": "Nicht gefunden"})
+            elif not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                self.send_json(403, {"detail": "LPCache-Live-Proxy ist nur lokal verfuegbar"})
+            else:
+                self.proxy_lpcache_stats()
+        elif parsed.path == "/api/v1/lpcache/dashboard-link":
+            query = parse_qs(parsed.query)
+            if not settings.dev_mode or query.get("source") != ["live"]:
+                self.send_json(404, {"detail": "Nicht gefunden"})
+            elif not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                self.send_json(403, {"detail": "LPCache-Live-Proxy ist nur lokal verfuegbar"})
+            elif not settings.dev_lpcache_url:
+                self.send_json(503, {"detail": "LPCache-Live-Quelle ist lokal nicht konfiguriert"})
+            else:
+                base = urlparse(settings.dev_lpcache_url)
+                if (
+                    base.scheme not in {"http", "https"}
+                    or not base.hostname
+                    or base.username
+                    or base.password
+                    or base.path not in {"", "/"}
+                    or base.query
+                    or base.fragment
+                ):
+                    self.send_json(503, {"detail": "LPCache-Live-URL ist ungueltig"})
+                else:
+                    self.send_json(
+                        200,
+                        {"url": f"{settings.dev_lpcache_url.rstrip('/')}/dashboard"},
+                    )
         elif parsed.path == "/healthz":
             self.send_json(200, {"status": "ok"})
         elif parsed.path == "/api/v1/targets":
@@ -260,7 +333,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        csp = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        if settings.dev_mode and settings.dev_lpcache_url:
+            base = urlparse(settings.dev_lpcache_url)
+            if (
+                base.scheme in {"http", "https"}
+                and base.hostname
+                and not base.username
+                and not base.password
+                and base.path in {"", "/"}
+                and not base.query
+                and not base.fragment
+            ):
+                csp += f"; frame-src 'self' {base.scheme}://{base.netloc}"
+        self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(body)
 

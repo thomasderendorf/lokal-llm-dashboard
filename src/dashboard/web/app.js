@@ -1,4 +1,5 @@
 const modelsEl = document.querySelector("#models");
+const lpcacheModelsEl = document.querySelector("#lpcache-models");
 const errorsEl = document.querySelector("#errors");
 const logsEl = document.querySelector("#logs");
 const connectionEl = document.querySelector("#connection");
@@ -6,6 +7,9 @@ const modelFilterEl = document.querySelector("#model-filter");
 const filterStatusEl = document.querySelector("#log-filter-status");
 const devDataModeWrapEl = document.querySelector("#dev-data-mode-wrap");
 const devDataModeEl = document.querySelector("#dev-data-mode");
+const lpcacheOriginalLinkEl = document.querySelector("#lpcache-original-link");
+const lpcacheNativeFrameEl = document.querySelector("#lpcache-native-frame");
+const lpcacheNativeUnavailableEl = document.querySelector("#lpcache-native-unavailable");
 let selectedModel = "";
 let devModeEnabled = false;
 let dataMode = "live";
@@ -97,12 +101,19 @@ function hasStructuredError(message) {
   return false;
 }
 
-function isError(item) {
+function isErrorOrWarning(item) {
   const hasSyslogError = item.severity !== null && item.severity !== undefined
     && Number.isFinite(Number(item.severity)) && Number(item.severity) <= 3;
+  const hasSyslogWarning = item.severity !== null && item.severity !== undefined
+    && Number.isFinite(Number(item.severity)) && Number(item.severity) === 4;
+  const inferredLevel = messageSeverityLevel(item);
   const message = safeText(item.message);
   return hasSyslogError
+    || hasSyslogWarning
+    || (inferredLevel !== null && inferredLevel <= 4)
     || /(?:^|\s)E\s+[a-z0-9_-]+(?:\s+[^:\n]+)?\s*:/i.test(message)
+    || /(?:^|\s)W\s+[a-z0-9_-]+(?:\s+[^:\n]+)?\s*:/i.test(message)
+    || /(?:^|\s)WARN(?:ING)?\s*:/i.test(message)
     || /(?:^|\s)(?:ERROR|ERR|FATAL|CRITICAL)\s*:/i.test(message)
     || hasStructuredError(message);
 }
@@ -132,7 +143,7 @@ function setModelFilter(model) {
 }
 
 function renderErrors(logs) {
-  logs = logs.filter(isError);
+  logs = logs.filter(isErrorOrWarning);
   errorsEl.replaceChildren();
   document.querySelector("#error-count").textContent =
     `${logs.length} ${logs.length === 1 ? "Eintrag" : "Einträge"}`;
@@ -140,8 +151,8 @@ function renderErrors(logs) {
     const empty = document.createElement("p");
     empty.className = "empty log-empty";
     empty.textContent = selectedModel
-      ? `Keine Fehler für ${selectedModel}.`
-      : "Keine Fehler in den aktuellen Logs.";
+      ? `Keine Fehler oder Warnungen für ${selectedModel}.`
+      : "Keine Fehler oder Warnungen in den aktuellen Logs.";
     errorsEl.append(empty);
     return;
   }
@@ -182,6 +193,195 @@ function runSummaries(logs) {
 function modelLogs(instance) {
   const source = modelLogSource(instance.model || "llama.cpp");
   return currentLogs.filter(item => item.app_name === source);
+}
+
+function modelLpcacheRecords(stats, model) {
+  const rows = Array.isArray(stats?.recent) ? stats.recent : [];
+  return rows.filter(item =>
+    item && [item.model, item.backend].some(value => String(value ?? "") === model),
+  );
+}
+
+function lpcacheTime(value) {
+  const seconds = Number(value);
+  return Number.isFinite(seconds)
+    ? formatTime(new Date(seconds * 1000).toISOString())
+    : formatTime(value);
+}
+
+function lpcacheMetric(label, value) {
+  const box = document.createElement("div");
+  box.className = "lpcache-metric";
+  const caption = document.createElement("span");
+  caption.textContent = label;
+  const amount = document.createElement("strong");
+  amount.textContent = value;
+  box.append(caption, amount);
+  return box;
+}
+
+function renderLpcacheAccesses(panel, records) {
+  const heading = document.createElement("h4");
+  heading.className = "lpcache-access-title";
+  heading.textContent = "Letzte Cache-Zugriffe dieses Modells";
+  panel.append(heading);
+
+  if (!records.length) {
+    const empty = document.createElement("p");
+    empty.className = "lpcache-empty";
+    empty.textContent = "Keine modellzugeordneten Zugriffe in der LPCache-Antwort.";
+    panel.append(empty);
+    return;
+  }
+
+  const wrap = document.createElement("div");
+  wrap.className = "lpcache-table-wrap";
+  const table = document.createElement("table");
+  table.className = "lpcache-table";
+  const caption = document.createElement("caption");
+  caption.className = "visually-hidden";
+  caption.textContent = "Letzte LPCache-Zugriffe für dieses Modell";
+  const head = document.createElement("thead");
+  const headerRow = document.createElement("tr");
+  for (const label of ["Zeit", "Cache-Schlüssel", "KV-Ergebnis", "Cache-Tokens", "Anfragedauer"]) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = label;
+    headerRow.append(cell);
+  }
+  head.append(headerRow);
+  const body = document.createElement("tbody");
+  for (const item of records.slice(0, 8)) {
+    const row = document.createElement("tr");
+    const key = String(item.key ?? "");
+    const result = item.restored === true
+      ? "KV wiederhergestellt"
+      : item.cache_hit === true
+        ? "Ergebnis-Cache"
+        : item.restored === false
+          ? "Kein KV-Restore"
+          : "—";
+    const duration = Number(item.duration_secs);
+    const values = [
+      lpcacheTime(item.ts),
+      key ? `…${key.slice(-8)}` : "—",
+      result,
+      item.cached_tokens == null ? "—" : number(item.cached_tokens),
+      Number.isFinite(duration) ? `${(duration * 1000).toFixed(1)} ms` : "—",
+    ];
+    for (const value of values) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  table.append(caption, head, body);
+  wrap.append(table);
+  panel.append(wrap);
+}
+
+function renderLpcacheModels(stats) {
+  lpcacheModelsEl.replaceChildren();
+  if (!stats) {
+    const unavailable = document.createElement("p");
+    unavailable.className = "empty";
+    unavailable.textContent = "LPCache-Live-Statistik ist in dieser Datenansicht nicht verfügbar.";
+    lpcacheModelsEl.append(unavailable);
+    return;
+  }
+  const backendModels = new Set(
+    (Array.isArray(stats?.proxy?.backends) ? stats.proxy.backends : [])
+      .map(backend => backend?.model_id)
+      .filter(value => typeof value === "string" && value),
+  );
+  if (!stats || !backendModels.size) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "LPCache meldet derzeit keine Backend-Modelle.";
+    lpcacheModelsEl.append(empty);
+    return;
+  }
+  const cacheModels = knownModels.filter(model => backendModels.has(model.model));
+  if (!cacheModels.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "LPCache meldet derzeit keine Modelle mit Slot-Telemetrie.";
+    lpcacheModelsEl.append(empty);
+    return;
+  }
+
+  for (const model of cacheModels) {
+    const records = modelLpcacheRecords(stats, model.model);
+    const backend = stats.proxy.backends.find(item => item?.model_id === model.model);
+    const cacheEntries = (Array.isArray(stats?.kv_cache) ? stats.kv_cache : [])
+      .filter(item => item && [item.model, item.model_id]
+        .some(value => String(value ?? "") === model.model));
+    const restoreRows = records.filter(item => typeof item.restored === "boolean");
+    const restoreRate = restoreRows.length
+      ? `${Math.round((restoreRows.filter(item => item.restored).length / restoreRows.length) * 100)} %`
+      : "—";
+    const cachedTokenRows = records.filter(item =>
+      item.cached_tokens !== null && item.cached_tokens !== undefined
+      && Number.isFinite(Number(item.cached_tokens)),
+    );
+    const cachedTokens = cachedTokenRows.length
+      ? number(cachedTokenRows.reduce((sum, item) => sum + Number(item.cached_tokens), 0))
+      : "—";
+    const restoreTimes = records
+      .map(item => Number(item.restore_ms))
+      .filter(value => Number.isFinite(value) && value >= 0);
+    const averageRestore = restoreTimes.length
+      ? `${(restoreTimes.reduce((sum, value) => sum + value, 0) / restoreTimes.length).toFixed(1)} ms`
+      : "—";
+
+    const card = document.createElement("article");
+    card.className = "card lpcache-model-card";
+    const heading = document.createElement("div");
+    heading.className = "lpcache-heading";
+    const title = document.createElement("h3");
+    title.className = "model-name";
+    title.textContent = model.model || "llama.cpp";
+    const status = document.createElement("span");
+    const busySlots = Number(backend?.busy_slots);
+    const totalSlots = Number(backend?.n_slots);
+    const slotNoun = totalSlots === 1 ? "Slot" : "Slots";
+    if (backend?.down) {
+      status.className = "lpcache-status status-down";
+      status.textContent = "Backend nicht erreichbar";
+    } else if (backend?.drained) {
+      status.className = "lpcache-status status-paused";
+      status.textContent = "Backend pausiert";
+    } else if (Number.isFinite(busySlots) && busySlots > 0) {
+      status.className = "lpcache-status status-running";
+      status.textContent = `Anfrage läuft · ${number(busySlots)}/${number(totalSlots)} ${slotNoun} belegt`;
+    } else if (Number.isFinite(busySlots)) {
+      status.className = "lpcache-status status-ready";
+      status.textContent = `Bereit · ${number(busySlots)}/${number(totalSlots)} ${slotNoun} belegt`;
+    } else {
+      status.className = "lpcache-status";
+      status.textContent = "Backend-Status nicht verfügbar";
+    }
+    heading.append(title, status);
+
+    const metrics = document.createElement("div");
+    metrics.className = "lpcache-metrics";
+    metrics.append(
+      lpcacheMetric("KV-Restore-Quote", restoreRate),
+      lpcacheMetric("KV-Cache-RAM", "—"),
+      lpcacheMetric("Ø Restore-Zeit", averageRestore),
+      lpcacheMetric("Aktive Cache-Blöcke", cacheEntries.length || "—"),
+      lpcacheMetric("Cache-Tokens", cachedTokens),
+    );
+    const note = document.createElement("p");
+    note.className = "lpcache-note";
+    note.textContent = records.length
+      ? "Nur diesem Modell zugeordnete LPCache-Einträge. RAM- und Cache-Block-Werte werden nicht global aufgeteilt."
+      : "Die API liefert aktuell keine Zugriffe mit dieser Modell-ID. Globale LPCache-Zähler werden bewusst nicht auf Modelle verteilt.";
+    card.append(heading, metrics, note);
+    renderLpcacheAccesses(card, records);
+    lpcacheModelsEl.append(card);
+  }
 }
 
 function modelCard(target, instance) {
@@ -353,7 +553,7 @@ function modelCard(target, instance) {
   return card;
 }
 
-function renderModels(targets, logs = currentLogs) {
+function renderModels(targets, logs = currentLogs, lpcacheStats = null) {
   currentTargets = targets;
   currentLogs = logs;
   modelsEl.replaceChildren();
@@ -371,6 +571,7 @@ function renderModels(targets, logs = currentLogs) {
     options.push(new Option(model.model, model.model));
     modelsEl.append(modelCard(model.target, model));
   }
+  renderLpcacheModels(lpcacheStats);
   modelFilterEl.replaceChildren(...options);
   modelFilterEl.value = selectedModel;
   filterStatusEl.textContent = selectedModel
@@ -384,6 +585,56 @@ async function fetchJson(path) {
   const response = await fetch(`${url.pathname}${url.search}`, { cache: "no-store" });
   if (!response.ok) throw new Error("API nicht erreichbar");
   return response.json();
+}
+
+async function loadLpcacheDashboardLink() {
+  if (!devModeEnabled) return;
+  try {
+    const url = new URL("/api/v1/lpcache/dashboard-link", window.location.origin);
+    url.searchParams.set("source", "live");
+    const response = await fetch(url, { cache: "no-store" });
+    if (!response.ok) throw new Error("LPCache-Dashboard-Link nicht verfügbar");
+    const payload = await response.json();
+    if (typeof payload.url !== "string") throw new Error("Ungültige LPCache-Dashboard-URL");
+    lpcacheOriginalLinkEl.href = payload.url;
+    lpcacheOriginalLinkEl.hidden = false;
+    lpcacheNativeFrameEl.src = payload.url;
+    lpcacheNativeFrameEl.hidden = false;
+    lpcacheNativeUnavailableEl.hidden = true;
+  } catch {
+    lpcacheNativeUnavailableEl.hidden = false;
+  }
+}
+
+function activateView(view, focusTab = false) {
+  const tabs = [...document.querySelectorAll("[data-view-tab]")];
+  for (const tab of tabs) {
+    const selected = tab.dataset.viewTab === view;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    document.querySelector(`#${tab.getAttribute("aria-controls")}`).hidden = !selected;
+  }
+  if (focusTab) tabs.find(tab => tab.dataset.viewTab === view)?.focus();
+  if (window.location.hash !== `#${view}`) {
+    window.history.replaceState(null, "", `#${view}`);
+  }
+}
+
+for (const tab of document.querySelectorAll("[data-view-tab]")) {
+  tab.addEventListener("click", () => activateView(tab.dataset.viewTab));
+  tab.addEventListener("keydown", event => {
+    const tabs = [...document.querySelectorAll("[data-view-tab]")];
+    const current = tabs.indexOf(tab);
+    let next = null;
+    if (event.key === "ArrowRight") next = (current + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (current + tabs.length - 1) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    if (next !== null) {
+      event.preventDefault();
+      activateView(tabs[next].dataset.viewTab, true);
+    }
+  });
 }
 
 function renderLogs(logs) {
@@ -424,11 +675,14 @@ function refreshLogs(logs = currentLogs) {
 
 async function refresh() {
   try {
-    const [targets, logs] = await Promise.all([
+    const [targets, logs, lpcacheStats] = await Promise.all([
       fetchJson("/api/v1/targets"),
       fetchJson("/api/v1/logs?limit=500"),
+      devModeEnabled && dataMode === "live"
+        ? fetchJson("/api/v1/lpcache/stats").catch(() => null)
+        : Promise.resolve(null),
     ]);
-    renderModels(targets, logs);
+    renderModels(targets, logs, lpcacheStats);
     refreshLogs(logs);
     connectionEl.className = "connection ok";
     connectionEl.lastChild.textContent = "Verbunden";
@@ -472,6 +726,11 @@ async function start() {
   } catch {
     // Normale Dashboard-Instanzen haben keinen Dev-Modus-Endpunkt.
   }
+  const initialView = ["#lpcache", "#lpcache-native"].includes(window.location.hash)
+    ? window.location.hash.slice(1)
+    : "overview";
+  activateView(initialView);
+  await loadLpcacheDashboardLink();
   refresh();
   window.setInterval(refresh, 2000);
 }
