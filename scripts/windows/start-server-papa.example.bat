@@ -57,12 +57,36 @@ $target = 'papa-pc'
 $appName = 'llama-server-Qwen4'
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-[Net.ServicePointManager]::ServerCertificateValidationCallback = {
-  param($sender, $certificate, $chain, $errors)
-  if (-not $certificate) { return $false }
-  $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($certificate)
-  $cert.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256) -eq $certificateSha256
+Add-Type -TypeDefinition @'
+using System;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+public static class LldDashboardCertificatePin
+{
+    private const string ExpectedSha256 = "C7529F60CDBFF2FF2B9417DFD9C96EB877C25D80C159DF92763A58822A3BC601";
+    public static readonly RemoteCertificateValidationCallback Callback = Validate;
+
+    private static bool Validate(
+        object sender,
+        X509Certificate certificate,
+        X509Chain chain,
+        SslPolicyErrors errors)
+    {
+        if (certificate == null)
+            return false;
+
+        using (var sha256 = SHA256.Create())
+        {
+            var actual = BitConverter.ToString(
+                sha256.ComputeHash(certificate.GetRawCertData())).Replace("-", "");
+            return String.Equals(actual, ExpectedSha256, StringComparison.OrdinalIgnoreCase);
+        }
+    }
 }
+'@
+[Net.ServicePointManager]::ServerCertificateValidationCallback = [LldDashboardCertificatePin]::Callback
 
 if ($env:LLD_WRAPPER_MODE -eq 'configure') {
   $dir = Split-Path -Parent $tokenPath
