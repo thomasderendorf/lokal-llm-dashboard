@@ -5,9 +5,9 @@ from dashboard.syslog import decode_octet_counted, parse_syslog
 
 class SyslogTests(unittest.TestCase):
     def test_rfc5424_message_preserves_original_line(self):
-        raw = "<134>1 2026-12-29T09:00:00Z papa-pc llama-server 42 - - slot 0: generating"
+        raw = "<134>1 2026-12-29T09:00:00Z llm-windows-01 llama-server 42 - - slot 0: generating"
         message = parse_syslog(raw)
-        self.assertEqual(message.hostname, "papa-pc")
+        self.assertEqual(message.hostname, "llm-windows-01")
         self.assertEqual(message.app_name, "llama-server")
         self.assertEqual(message.severity, 6)
         self.assertEqual(message.message, "slot 0: generating")

@@ -46,11 +46,22 @@ lokale Datenbankdateien und `.env` sind von Git ausgeschlossen.
 
 ### Windows
 
-`scripts/windows/start-server-papa.example.bat` ist eine einzelne Startdatei
-mit eingebettetem PowerShell-Sender. Sie liest die vorhandene llama.cpp-
+`scripts/windows/start-server-windows.bat` ist eine einzelne Startdatei mit
+eingebettetem PowerShell-Sender. Vor dem ersten Start legt
+`start-server-windows.bat --configure` die PC-spezifischen Werte (Dashboard-URL,
+Ziel-ID, Modell, Pfade, Startoptionen und Push-Token) im interaktiven Dialog
+fest. Ein erneutes `--configure` zeigt die bisherigen Werte als Vorgabe; ein
+einfacher Enter uebernimmt sie. Der SHA-256-Fingerabdruck des aktuellen
+Dashboard-Zertifikats wird dabei per TLS-Handshake ermittelt und lokal gemerkt;
+der Token wird DPAPI-geschuetzt abgelegt. Konfiguration und Token liegen
+ausschliesslich unter `%LOCALAPPDATA%\lokal-llm-dashboard` und nicht in Git.
+
+Beim normalen Start beendet die Startdatei standardmaessig einen bereits
+laufenden `llama-server` und startet ihn mit den konfigurierten Pfaden neu; das
+laesst sich im Dialog abschalten. Der Hintergrund-Sender liest die llama.cpp-
 Logdatei und fragt lokal `/slots` sowie `/metrics` ab. Metriken und Log-Batches
 werden mit Bearer-Token ueber HTTPS gesendet. Der Windows-Sender braucht keine
-zusaetzlichen Python-Pakete; sein Token wird DPAPI-geschuetzt gespeichert.
+zusaetzlichen Python-Pakete.
 
 ### Slot-Telemetrie
 

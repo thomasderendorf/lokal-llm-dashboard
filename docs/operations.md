@@ -20,4 +20,8 @@
   begrenzen.
 - Logzeilen koennen auch von Sendern im LAN kommen. HTTPS-Zertifikat,
   Quellnetz-Zulassung und Push-Token muessen daher gemeinsam eingerichtet sein.
+- Wird das Dashboard-Zertifikat neu erzeugt, muss `start-server-windows.bat
+  --configure` erneut ausgefuehrt werden, damit der lokal gemerkte SHA-256-
+  Fingerabdruck aktualisiert wird. Die lokale Senderkonfiguration und der
+  DPAPI-geschuetzte Token gehoeren nicht in Git.
 - Die erste lokale Entwicklungsinstanz darf keine LAN-Schnittstellen oeffnen.

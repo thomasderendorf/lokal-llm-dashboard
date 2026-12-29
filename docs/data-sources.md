@@ -9,19 +9,25 @@ gezielte Firewall-Freigabe erforderlich.
 
 ### Windows
 
-`scripts/windows/start-server-papa.example.bat` zeigt eine einzelne
-Startdatei mit eingebettetem PowerShell-Sender. Der Sender liest die
-llama.cpp-Logdatei und fragt den lokalen `/slots`- und `/metrics`-Endpunkt ab.
-Er sendet authentisierte Log-Batches und Metrik-Snapshots ueber HTTPS. Windows
-PowerShell ist Bestandteil von Windows 11; zusaetzliche Python-Pakete werden
-nicht benoetigt. Das Push-Token wird einmalig interaktiv eingegeben und DPAPI-
-geschuetzt fuer dasselbe Windows-Konto gespeichert.
+`scripts/windows/start-server-windows.bat` ist eine einzelne Startdatei mit
+eingebettetem PowerShell-Sender. `start-server-windows.bat --configure` fragt
+die PC-spezifischen Werte im Dialog ab und speichert sie lokal unter
+`%LOCALAPPDATA%\lokal-llm-dashboard` (nicht in Git). Bei erneutem Aufruf
+uebernimmt ein einfacher Enter die bisher gesetzten Werte. Das Push-Token wird
+DPAPI-geschuetzt fuer dasselbe Windows-Konto abgelegt; der SHA-256-Fingerabdruck
+des Dashboard-Zertifikats wird beim Konfigurieren per TLS-Handshake dynamisch
+ermittelt und lokal gemerkt.
 
-Die Startdatei setzt eine erreichbare HTTPS-Dashboard-Adresse, das passende
-Zielmodell und den zugehoerigen SHA-256-Zertifikat-Fingerabdruck voraus. Sie
-startet den llama.cpp-Router mit den angegebenen lokalen Startparametern. Der
-Sender greift nicht in laufende Prozesse ein. Die BAT ist ein Beispiel und
-muss vor Nutzung mit der vorhandenen Aufgabenplanung praktisch geprueft werden.
+Der Sender liest die llama.cpp-Logdatei und fragt den lokalen `/slots`- und
+`/metrics`-Endpunkt ab. Er sendet authentisierte Log-Batches und Metrik-
+Snapshots ueber HTTPS. Windows PowerShell ist Bestandteil von Windows 11;
+zusaetzliche Python-Pakete werden nicht benoetigt.
+
+Die Startdatei beendet standardmaessig vor dem Start einen bereits laufenden
+`llama-server` (in der Konfiguration abschaltbar) und startet den Router mit
+den konfigurierten lokalen Pfaden und Startoptionen. Der Hintergrund-Sender
+selbst greift nicht in laufende Prozesse ein. Die BAT muss vor Nutzung mit der
+vorhandenen Aufgabenplanung praktisch geprueft werden.
 
 ### Linux
 
