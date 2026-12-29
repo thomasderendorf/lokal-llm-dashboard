@@ -4,6 +4,7 @@ __pycache__/
 .coverage
 *.py[cod]
 .env
+.dev.env
 config/targets.toml
 data/
 *.spool.sqlite3

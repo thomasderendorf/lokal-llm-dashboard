@@ -24,10 +24,16 @@ Voraussetzung: Python 3.11 oder neuer.
 
 ```sh
 test -e config/targets.toml || cp config/targets.example.toml config/targets.toml
-PYTHONPATH=src python -m dashboard.app
+test -e .dev.env || cp .dev.env.example .dev.env
+# In .dev.env LLD_DEV_LIVE_URL auf die lokale Live-Dashboard-URL setzen.
+PYTHONPATH=src python -m dashboard.dev
 ```
 
-Dashboard: <http://127.0.0.1:8000>
+Dashboard: <http://127.0.0.1:8000>. Im Entwicklungsstart ist der Datenmodus
+standardmaessig „Live“; der Schalter oben rechts wechselt zwischen Live-API und
+lokaler statischer Datenbank. Die Live-API wird ausschliesslich lesend und nur
+fuer die Ziel- und Log-Endpunkte abgefragt. Der Modus bleibt lokal im Browser
+gespeichert. `.dev.env` enthaelt die lokale Quell-URL und wird nicht versioniert.
 
 `LLD_ALLOWED_IPV4_CIDRS` ist eine kommaseparierte Liste von IPv4-Netzen in
 CIDR-Schreibweise. Standardmaessig ist nur `127.0.0.1/32` zugelassen.

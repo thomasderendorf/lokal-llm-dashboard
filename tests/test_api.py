@@ -8,7 +8,7 @@ import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from dashboard import app as dashboard
 from dashboard.config import parse_ipv4_networks
@@ -158,6 +158,67 @@ class ApiTests(unittest.TestCase):
     def test_log_api_rejects_invalid_severity(self):
         status, _ = self.request("GET", "/api/v1/logs?severity_max=8")
         self.assertEqual(status, 400)
+
+    def test_dev_mode_proxies_only_supported_live_get_endpoints(self):
+        live_settings = replace(
+            self.settings,
+            dev_mode=True,
+            dev_live_url="http://live-dashboard.example.invalid",
+        )
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.return_value = b'[{"id":"live-target","metrics":null}]'
+        with patch.object(dashboard, "settings", live_settings), patch(
+            "dashboard.app.urlopen", return_value=response
+        ) as open_url:
+            status, body = self.request("GET", "/api/v1/targets?source=live")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)[0]["id"], "live-target")
+        request = open_url.call_args.args[0]
+        self.assertEqual(request.method, "GET")
+        self.assertEqual(request.full_url, "http://live-dashboard.example.invalid/api/v1/targets")
+
+    def test_dev_mode_live_proxy_forwards_only_log_filters(self):
+        live_settings = replace(
+            self.settings,
+            dev_mode=True,
+            dev_live_url="http://live-dashboard.example.invalid",
+        )
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.read.return_value = b"[]"
+        with patch.object(dashboard, "settings", live_settings), patch(
+            "dashboard.app.urlopen", return_value=response
+        ) as open_url:
+            status, _ = self.request(
+                "GET",
+                "/api/v1/logs?source=live&limit=20&app_name=llama-server-demo&ignored=bad",
+            )
+        self.assertEqual(status, 200)
+        request = open_url.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "http://live-dashboard.example.invalid/api/v1/logs?limit=20&app_name=llama-server-demo",
+        )
+
+    def test_dev_mode_without_live_url_returns_service_unavailable(self):
+        live_settings = replace(self.settings, dev_mode=True, dev_live_url=None)
+        with patch.object(dashboard, "settings", live_settings):
+            status, body = self.request("GET", "/api/v1/targets?source=live")
+        self.assertEqual(status, 503)
+        self.assertIn("nicht konfiguriert", json.loads(body)["detail"])
+
+    def test_production_mode_ignores_live_source_parameter(self):
+        self.store.add_metrics("llm-windows-01", {"target": "llm-windows-01", "instances": []})
+        with patch.object(dashboard, "settings", self.settings), patch(
+            "dashboard.app.urlopen"
+        ) as open_url:
+            status, body = self.request("GET", "/api/v1/targets?source=live")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)[0]["metrics"]["target"], "llm-windows-01")
+        open_url.assert_not_called()
 
     def test_disallowed_ipv4_source_is_rejected(self):
         restricted = replace(

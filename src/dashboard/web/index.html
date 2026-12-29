@@ -14,18 +14,18 @@
       <h1>LLM Nodes Monitor</h1>
       <span class="tag-local">LOKALES NETZ</span>
     </div>
-    <div id="connection" class="connection"><span class="dot"></span>Verbinde …</div>
+    <div class="header-controls">
+      <label id="dev-data-mode-wrap" class="dev-data-mode" hidden>Daten
+        <select id="dev-data-mode" aria-label="Datenquelle des Entwicklungsdashboards">
+          <option value="live">Live</option>
+          <option value="static">Statisch</option>
+        </select>
+      </label>
+      <div id="connection" class="connection"><span class="dot"></span>Verbinde …</div>
+    </div>
   </header>
 
   <main>
-    <section class="card warnings-card" aria-labelledby="warnings-title">
-      <div class="card-header">
-        <h2 id="warnings-title" class="section-title">⚠ Letzte Warnungen &amp; Fehler (Neueste oben)</h2>
-        <span id="warning-count" class="mono count-label">0 Einträge</span>
-      </div>
-      <div id="warnings" class="warnings-list" aria-live="polite"></div>
-    </section>
-
     <div class="legend-strip">
       <div class="legend-items">
         <span class="legend-item"><i class="dot-sq cached"></i>Cache-Tokens</span>
@@ -38,6 +38,14 @@
     <section aria-label="LLM-Modelle">
       <div id="models" class="models-grid"></div>
       <p id="no-models" class="empty" hidden>Warte auf Slot-Telemetrie.</p>
+    </section>
+
+    <section class="card errors-card" aria-labelledby="errors-title">
+      <div class="card-header">
+        <h2 id="errors-title" class="section-title">Fehler im Log (Neueste oben)</h2>
+        <span id="error-count" class="mono count-label">0 Einträge</span>
+      </div>
+      <div id="errors" class="errors-list" aria-live="polite"></div>
     </section>
 
     <section class="card log-card" aria-labelledby="logs-title">

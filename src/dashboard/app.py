@@ -12,7 +12,9 @@ import socketserver
 import ssl
 import threading
 import tomllib
-from urllib.parse import parse_qs, urlparse
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import Request, urlopen
 
 from dashboard.config import settings
 from dashboard.storage import Store
@@ -24,6 +26,8 @@ MAX_METRIC_BODY = 256 * 1024
 MAX_LOG_BATCH = 200
 MAX_LOG_BODY = 512 * 1024
 MAX_SYSLOG_FRAME = 1_048_576
+MAX_LIVE_API_RESPONSE = 2 * 1024 * 1024
+LIVE_API_PATHS = {"/api/v1/targets", "/api/v1/logs"}
 WEB_DIR = Path(__file__).parent / "web"
 
 
@@ -120,6 +124,54 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def proxy_live_api(self, path: str, query: dict[str, list[str]]) -> None:
+        if path not in LIVE_API_PATHS:
+            self.send_json(404, {"detail": "Nicht gefunden"})
+            return
+        if not settings.dev_live_url:
+            self.send_json(503, {"detail": "Live-Quelle ist lokal nicht konfiguriert"})
+            return
+        base = urlparse(settings.dev_live_url)
+        if (
+            base.scheme not in {"http", "https"}
+            or not base.hostname
+            or base.username
+            or base.password
+            or base.path not in {"", "/"}
+            or base.query
+            or base.fragment
+        ):
+            self.send_json(503, {"detail": "Live-Quellen-URL ist ungueltig"})
+            return
+        forwarded_query = {
+            key: values for key, values in query.items()
+            if key in {"limit", "hostname", "app_name", "severity_max"}
+        }
+        url = f"{settings.dev_live_url.rstrip('/')}{path}"
+        if forwarded_query:
+            url += f"?{urlencode(forwarded_query, doseq=True)}"
+        try:
+            request = Request(url, headers={"Accept": "application/json"}, method="GET")
+            with urlopen(request, timeout=5) as response:
+                body = response.read(MAX_LIVE_API_RESPONSE + 1)
+                status = response.status
+        except HTTPError as error:
+            self.send_json(error.code, {"detail": "Live-Quelle hat die Anfrage abgelehnt"})
+            return
+        except (OSError, URLError, TimeoutError, ValueError) as error:
+            logger.warning("Live-Dashboard nicht erreichbar: %s", error)
+            self.send_json(502, {"detail": "Live-Quelle ist nicht erreichbar"})
+            return
+        if len(body) > MAX_LIVE_API_RESPONSE:
+            self.send_json(502, {"detail": "Antwort der Live-Quelle ist zu gross"})
+            return
+        try:
+            payload = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json(502, {"detail": "Live-Quelle lieferte keine gueltige JSON-Antwort"})
+            return
+        self.send_json(status, payload)
+
     def client_is_allowed(self, *, local_metrics_push: bool = False) -> bool:
         try:
             address = ipaddress.ip_address(self.client_address[0])
@@ -136,9 +188,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.send_json(403, {"detail": "Quell-IP ist nicht zugelassen"})
             return
         parsed = urlparse(self.path)
-        if parsed.path == "/healthz":
+        if parsed.path == "/api/v1/dev-mode":
+            self.send_json(200, {"enabled": settings.dev_mode})
+        elif parsed.path == "/healthz":
             self.send_json(200, {"status": "ok"})
         elif parsed.path == "/api/v1/targets":
+            query = parse_qs(parsed.query)
+            if settings.dev_mode and query.get("source") == ["live"]:
+                if not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                    self.send_json(403, {"detail": "Live-Proxy ist nur lokal verfuegbar"})
+                    return
+                self.proxy_live_api(parsed.path, query)
+                return
             latest = {item["target"]: item for item in store.latest_metrics()}
             self.send_json(200, [
                 {**target, "metrics": latest.get(target["id"])}
@@ -146,6 +207,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             ])
         elif parsed.path == "/api/v1/logs":
             query = parse_qs(parsed.query)
+            if settings.dev_mode and query.get("source") == ["live"]:
+                if not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                    self.send_json(403, {"detail": "Live-Proxy ist nur lokal verfuegbar"})
+                    return
+                self.proxy_live_api(parsed.path, query)
+                return
             try:
                 limit = max(1, min(int(query.get("limit", ["100"])[0]), 500))
             except ValueError:

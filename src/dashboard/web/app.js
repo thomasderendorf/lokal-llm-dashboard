@@ -1,10 +1,14 @@
 const modelsEl = document.querySelector("#models");
-const warningsEl = document.querySelector("#warnings");
+const errorsEl = document.querySelector("#errors");
 const logsEl = document.querySelector("#logs");
 const connectionEl = document.querySelector("#connection");
 const modelFilterEl = document.querySelector("#model-filter");
 const filterStatusEl = document.querySelector("#log-filter-status");
+const devDataModeWrapEl = document.querySelector("#dev-data-mode-wrap");
+const devDataModeEl = document.querySelector("#dev-data-mode");
 let selectedModel = "";
+let devModeEnabled = false;
+let dataMode = "live";
 let knownModels = [];
 let currentTargets = [];
 let currentLogs = [];
@@ -29,13 +33,68 @@ function rate(value) {
     : "—";
 }
 
-function isWarning(item) {
-  const hasSyslogSeverity = item.severity !== null && item.severity !== undefined
-    && Number.isFinite(Number(item.severity)) && Number(item.severity) <= 4;
+function messageSeverityLevel(item) {
   const message = safeText(item.message);
-  const hasLlamaCppLevel = /(?:^|\s)[WE]\s+[a-z0-9_-]+(?:\s+[^:\n]+)?\s*:/i.test(message);
-  const hasTextSeverity = /(?:^|\s)(?:WARN(?:ING)?|ERROR|ERR|FATAL|CRITICAL)\s*:/i.test(message);
-  return hasSyslogSeverity || hasLlamaCppLevel || hasTextSeverity;
+  if (hasStructuredError(message)) return 3;
+  if (/(?:^|\s)E\s+[a-z0-9_-]+(?:\s+[^:\n]+)?\s*:/i.test(message)) return 3;
+  if (/(?:^|\s)W\s+[a-z0-9_-]+(?:\s+[^:\n]+)?\s*:/i.test(message)) return 4;
+  const label = message.match(
+    /(?:^|\s)(EMERG(?:ENCY)?|PANIC|ALERT|CRIT(?:ICAL)?|ERROR|ERR|FATAL|WARN(?:ING)?|NOTICE|INFO(?:RMATIONAL)?|DEBUG)\s*:/i,
+  )?.[1]?.toUpperCase();
+  if (!label) return null;
+  if (["EMERG", "EMERGENCY", "PANIC"].includes(label)) return 0;
+  if (label === "ALERT") return 1;
+  if (["CRIT", "CRITICAL"].includes(label)) return 2;
+  if (["ERROR", "ERR"].includes(label)) return 3;
+  if (label === "FATAL") return 2;
+  if (["WARN", "WARNING"].includes(label)) return 4;
+  if (label === "NOTICE") return 5;
+  if (["INFO", "INFORMATIONAL"].includes(label)) return 6;
+  return 7;
+}
+
+function severityLevel(item) {
+  const numeric = Number(item.severity);
+  const hasNumericSeverity = item.severity !== null && item.severity !== undefined
+    && String(item.severity).trim() !== ""
+    && Number.isInteger(numeric) && numeric >= 0 && numeric <= 7;
+  const inferred = messageSeverityLevel(item);
+  if (inferred !== null && (!hasNumericSeverity || numeric === 6)) return inferred;
+  return hasNumericSeverity ? numeric : inferred;
+}
+
+function hasStructuredError(message) {
+  const match = /["']error["']\s*:\s*\{/i.exec(message);
+  if (!match) return false;
+  const start = match.index + match[0].lastIndexOf("{");
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < message.length; index += 1) {
+    const character = message[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') inString = true;
+    else if (character === "{") depth += 1;
+    else if (character === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          const details = JSON.parse(message.slice(start, index + 1));
+          return ["code", "message", "type"].some(key =>
+            Object.prototype.hasOwnProperty.call(details, key),
+          );
+        } catch {
+          return false;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function isError(item) {
@@ -44,7 +103,13 @@ function isError(item) {
   const message = safeText(item.message);
   return hasSyslogError
     || /(?:^|\s)E\s+[a-z0-9_-]+(?:\s+[^:\n]+)?\s*:/i.test(message)
-    || /(?:^|\s)(?:ERROR|ERR|FATAL|CRITICAL)\s*:/i.test(message);
+    || /(?:^|\s)(?:ERROR|ERR|FATAL|CRITICAL)\s*:/i.test(message)
+    || hasStructuredError(message);
+}
+
+function severityClass(item) {
+  const level = severityLevel(item);
+  return level === null ? "severity-unknown" : `severity-${level}`;
 }
 
 function modelLogSource(model) {
@@ -66,31 +131,33 @@ function setModelFilter(model) {
   refreshLogs();
 }
 
-function renderWarnings(logs) {
-  logs = logs.filter(isWarning).slice(0, 6);
-  warningsEl.replaceChildren();
-  document.querySelector("#warning-count").textContent =
+function renderErrors(logs) {
+  logs = logs.filter(isError);
+  errorsEl.replaceChildren();
+  document.querySelector("#error-count").textContent =
     `${logs.length} ${logs.length === 1 ? "Eintrag" : "Einträge"}`;
   if (!logs.length) {
     const empty = document.createElement("p");
-    empty.className = "empty";
-    empty.textContent = "Keine aktuellen Warnungen oder Fehler.";
-    warningsEl.append(empty);
+    empty.className = "empty log-empty";
+    empty.textContent = selectedModel
+      ? `Keine Fehler für ${selectedModel}.`
+      : "Keine Fehler in den aktuellen Logs.";
+    errorsEl.append(empty);
     return;
   }
   for (const item of logs) {
     const row = document.createElement("div");
-    row.className = `warning ${isError(item) ? "error" : "warn"}`;
+    row.className = `error-line ${severityClass(item)}`;
     const time = document.createElement("time");
     time.textContent = `[${formatTime(item.event_time || item.received_at)}]`;
     const source = document.createElement("strong");
-    source.className = "warning-source";
+    source.className = "error-source";
     source.textContent = `${sourceModel(item.app_name)}:`;
     const message = document.createElement("span");
-    message.className = "warning-message";
+    message.className = "error-message";
     message.textContent = item.message;
     row.append(time, source, message);
-    warningsEl.append(row);
+    errorsEl.append(row);
   }
 }
 
@@ -312,20 +379,11 @@ function renderModels(targets, logs = currentLogs) {
 }
 
 async function fetchJson(path) {
-  const response = await fetch(path, { cache: "no-store" });
+  const url = new URL(path, window.location.origin);
+  if (devModeEnabled) url.searchParams.set("source", dataMode);
+  const response = await fetch(`${url.pathname}${url.search}`, { cache: "no-store" });
   if (!response.ok) throw new Error("API nicht erreichbar");
   return response.json();
-}
-
-async function refreshLogs() {
-  const query = new URLSearchParams({ limit: "100" });
-  if (selectedModel) query.set("app_name", modelLogSource(selectedModel));
-  const [logs, warnings] = await Promise.all([
-    fetchJson(`/api/v1/logs?${query}`),
-    fetchJson("/api/v1/logs?limit=500"),
-  ]);
-  renderLogs(logs);
-  renderWarnings(warnings);
 }
 
 function renderLogs(logs) {
@@ -342,14 +400,14 @@ function renderLogs(logs) {
   }
   for (const item of visibleLogs) {
     const row = document.createElement("div");
-    row.className = "log-line";
+    row.className = `log-line ${severityClass(item)}`;
     const time = document.createElement("time");
     time.textContent = formatTime(item.event_time || item.received_at);
     const model = document.createElement("span");
     model.className = "log-model-tag";
     model.textContent = sourceModel(item.app_name);
     const message = document.createElement("span");
-    message.className = `log-message${isWarning(item) ? " warn" : ""}`;
+    message.className = "log-message";
     message.textContent = item.message;
     row.append(time, model, message);
     logsEl.append(row);
@@ -357,11 +415,11 @@ function renderLogs(logs) {
 }
 
 function refreshLogs(logs = currentLogs) {
-  const visibleLogs = selectedModel
+  const modelLogs = selectedModel
     ? logs.filter(item => item.app_name === modelLogSource(selectedModel))
-    : logs.slice(0, 100);
-  renderLogs(visibleLogs);
-  renderWarnings(logs);
+    : logs;
+  renderLogs(modelLogs.slice(0, 100));
+  renderErrors(modelLogs);
 }
 
 async function refresh() {
@@ -384,5 +442,38 @@ modelFilterEl.addEventListener("change", () => {
   selectedModel = modelFilterEl.value;
   refresh();
 });
-refresh();
-window.setInterval(refresh, 2000);
+
+devDataModeEl.addEventListener("change", () => {
+  dataMode = devDataModeEl.value;
+  try {
+    window.localStorage.setItem("lld-dev-data-mode", dataMode);
+  } catch {
+    // Der Modus bleibt fuer diese Sitzung auch ohne lokalen Speicher nutzbar.
+  }
+  selectedModel = "";
+  refresh();
+});
+
+async function start() {
+  try {
+    const devConfig = await fetchJson("/api/v1/dev-mode");
+    devModeEnabled = devConfig.enabled === true;
+    if (devModeEnabled) {
+      try {
+        const savedMode = window.localStorage.getItem("lld-dev-data-mode");
+        if (savedMode === "live" || savedMode === "static") dataMode = savedMode;
+      } catch {
+        // Ohne lokalen Speicher gilt der voreingestellte Live-Modus.
+        dataMode = "live";
+      }
+      devDataModeEl.value = dataMode;
+      devDataModeWrapEl.hidden = false;
+    }
+  } catch {
+    // Normale Dashboard-Instanzen haben keinen Dev-Modus-Endpunkt.
+  }
+  refresh();
+  window.setInterval(refresh, 2000);
+}
+
+start();
