@@ -80,6 +80,51 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"demo-model", body)
 
+    def test_authenticated_log_batch_ingest(self):
+        payload = json.dumps({
+            "schema_version": 1,
+            "target": "llm-windows-01",
+            "events": [{
+                "app_name": "llama-server-demo-model",
+                "severity": 6,
+                "message": "slot print_timing: prompt processing, n_tokens = 512, progress = 0.06",
+                "event_time": "2026-12-29T12:26:58Z",
+            }],
+        })
+        status, _ = self.request(
+            "POST", "/api/v1/logs", payload,
+            {"Authorization": "Bearer wrong", "Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 401)
+        status, body = self.request(
+            "POST", "/api/v1/logs", payload,
+            {"Authorization": "Bearer test-token", "Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 202)
+        self.assertIn(b'"count":1', body)
+        logs = self.store.recent_logs(limit=1)
+        self.assertEqual(logs[0]["hostname"], "llm-windows-01.example.invalid")
+        self.assertEqual(logs[0]["app_name"], "llama-server-demo-model")
+        self.assertIn("progress = 0.06", logs[0]["message"])
+
+    def test_log_batch_rejects_unknown_target(self):
+        payload = json.dumps({
+            "schema_version": 1,
+            "target": "unknown",
+            "events": [{"app_name": "llama-server", "message": "test"}],
+        })
+        status, _ = self.request(
+            "POST", "/api/v1/logs", payload,
+            {"Authorization": "Bearer test-token", "Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 403)
+
+    def test_https_listener_requires_certificate_and_key_together(self):
+        configured = replace(self.settings, https_cert=Path("certificate.pem"))
+        with patch.object(dashboard, "settings", configured):
+            with self.assertRaisesRegex(RuntimeError, "gemeinsam gesetzt"):
+                dashboard.make_https_server()
+
     def test_unknown_syslog_host_is_not_accepted(self):
         syslog_server = dashboard.SyslogServer(
             ("127.0.0.1", 0), dashboard.SyslogHandler

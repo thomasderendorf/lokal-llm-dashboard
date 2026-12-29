@@ -9,14 +9,19 @@ gezielte Firewall-Freigabe erforderlich.
 
 ### Windows
 
-Die bereitgestellte BAT ist Ausgangsmaterial und wurde nicht veraendert. Die
-Beispiel-BAT unter `scripts/windows/` startet llama.cpp ueber den Python-Agent.
-Dieser nimmt stdout und stderr entgegen, sendet die Rohzeilen per Syslog/TLS
-und haelt bei Empfaengerausfall einen lokalen SQLite-Spool von standardmaessig
-bis zu 10 MiB. Bei vollem Puffer werden die aeltesten Zeilen verworfen.
-Nach Verbindungsabbruch kann eine Batch erneut gesendet werden; die Zustellung
-ist mindestens einmal, nicht exakt einmal. Der Agent braucht Python 3.11+.
-Die Beispiel-BAT muss unter Windows noch praktisch getestet werden.
+`scripts/windows/start-server-papa.example.bat` zeigt eine einzelne
+Startdatei mit eingebettetem PowerShell-Sender. Der Sender liest die
+llama.cpp-Logdatei und fragt den lokalen `/slots`- und `/metrics`-Endpunkt ab.
+Er sendet authentisierte Log-Batches und Metrik-Snapshots ueber HTTPS. Windows
+PowerShell ist Bestandteil von Windows 11; zusaetzliche Python-Pakete werden
+nicht benoetigt. Das Push-Token wird einmalig interaktiv eingegeben und DPAPI-
+geschuetzt fuer dasselbe Windows-Konto gespeichert.
+
+Die Startdatei setzt eine erreichbare HTTPS-Dashboard-Adresse, das passende
+Zielmodell und den zugehoerigen SHA-256-Zertifikat-Fingerabdruck voraus. Sie
+startet den llama.cpp-Router mit den angegebenen lokalen Startparametern. Der
+Sender greift nicht in laufende Prozesse ein. Die BAT ist ein Beispiel und
+muss vor Nutzung mit der vorhandenen Aufgabenplanung praktisch geprueft werden.
 
 ### Linux
 
@@ -35,10 +40,10 @@ und die in `next_token[].n_decoded` enthaltenen Ausgabezaehler. Durchsatz
 wird aus aufeinanderfolgenden Momentaufnahmen berechnet, soweit die
 llama.cpp-Antwort die benoetigten Zaehler enthaelt.
 
-Fuer mehrere lokale llama-server-Prozesse werden mehrere `--slots-url`
-Argumente uebergeben. Die passende Modellbezeichnung wird mit einem
-gleichgeordneten `--model-name` konfiguriert; die Quelle `/slots` enthaelt
-nicht zwingend einen Modellnamen.
+Fuer Router-Builds muss der Modellname als Query-Parameter an `/slots` und
+`/metrics` uebergeben werden. Live-Prefill-Fortschritt und Abschlussraten
+koennen zusaetzlich aus den jeweiligen llama.cpp-Logmeldungen gewonnen werden,
+wenn der Build die Slot-Zaehler nicht waehrend der Verarbeitung aktualisiert.
 
 ## Geraeteerkennung
 

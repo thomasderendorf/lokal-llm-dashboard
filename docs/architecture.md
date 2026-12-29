@@ -3,10 +3,11 @@
 ## Komponenten
 
 1. **Web/API-Dienst**: Dashboard, REST-Endpunkte und SQLite-Speicher.
-2. **Syslog/TCP-Empfaenger**: nimmt gepushte Logzeilen entgegen und speichert
-   die vollstaendige Nachricht inklusive Rohtext.
+2. **Syslog/TCP-Empfaenger**: nimmt lokale gepushte Logzeilen entgegen und
+   speichert die vollstaendige Nachricht inklusive Rohtext.
 3. **Metrik-Push-API**: nimmt versionierte JSON-Meldungen mit Slot-Zustaenden
-   entgegen.
+   entgegen. Ein optionaler HTTPS-Listener nimmt authentisierte Metrik- und
+   Log-Batches von Zielsystemen im LAN an.
 4. **Sender auf den Zielen**: liest nur lokal verfuegbare Quellen und sendet
    nach aussen. Der Dashboard-Dienst initiiert keine Verbindung zum LLM-Server.
 
@@ -18,11 +19,12 @@
 - Syslog-TLS ist direkt unterstuetzt; eine konfigurierte CA erzwingt
   Client-Zertifikate. Die Zertifikatsidentitaet wird derzeit nicht an einen
   bestimmten konfigurierten Host gebunden; nur vertrauenswuerdige Sender-CA
-  Zertifikate verwenden. Fuer LAN-Betrieb benoetigt die HTTP-API einen TLS-
-  Reverse-Proxy mit Zugangsschutz.
+  Zertifikate verwenden. LAN-Pushes nutzen den optionalen HTTPS-Listener mit
+  Push-Token und Quellnetz-Zulassung.
 - Keine Secrets oder privaten Zieladressen im Git-Repository.
 - Syslog-Text wird als Text behandelt und HTML-kodiert angezeigt.
 - Metrik-Payloads werden groessenbegrenzt und validiert.
+- Unverschluesselte HTTP-Pushes sind nur von Loopback erlaubt.
 
 ## Speicherung
 

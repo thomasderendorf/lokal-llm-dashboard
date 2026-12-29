@@ -29,6 +29,10 @@ class Settings:
     database: Path = Path("data/dashboard.sqlite3")
     targets: Path = Path("config/targets.toml")
     push_token: str | None = None
+    https_host: str | None = None
+    https_port: int = 8443
+    https_cert: Path | None = None
+    https_key: Path | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -43,6 +47,10 @@ class Settings:
             database=Path(os.getenv("LLD_DATABASE", "data/dashboard.sqlite3")),
             targets=Path(os.getenv("LLD_TARGETS", "config/targets.toml")),
             push_token=os.getenv("LLD_PUSH_TOKEN"),
+            https_host=os.getenv("LLD_HTTPS_HOST"),
+            https_port=int(os.getenv("LLD_HTTPS_PORT", "8443")),
+            https_cert=Path(os.environ["LLD_HTTPS_CERT"]) if os.getenv("LLD_HTTPS_CERT") else None,
+            https_key=Path(os.environ["LLD_HTTPS_KEY"]) if os.getenv("LLD_HTTPS_KEY") else None,
         )
 
 

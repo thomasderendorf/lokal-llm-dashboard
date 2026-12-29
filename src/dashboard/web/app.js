@@ -7,6 +7,7 @@ const filterStatusEl = document.querySelector("#log-filter-status");
 let selectedModel = "";
 let knownModels = [];
 let currentTargets = [];
+let currentLogs = [];
 
 function safeText(value) {
   return String(value ?? "");
@@ -26,6 +27,24 @@ function rate(value) {
   return Number.isFinite(Number(value)) && Number(value) > 0
     ? `${Number(value).toFixed(1)} t/s`
     : "—";
+}
+
+function isWarning(item) {
+  const hasSyslogSeverity = item.severity !== null && item.severity !== undefined
+    && Number.isFinite(Number(item.severity)) && Number(item.severity) <= 4;
+  const message = safeText(item.message);
+  const hasLlamaCppLevel = /(?:^|\s)[WE]\s+[a-z0-9_-]+(?:\s+[^:\n]+)?\s*:/i.test(message);
+  const hasTextSeverity = /(?:^|\s)(?:WARN(?:ING)?|ERROR|ERR|FATAL|CRITICAL)\s*:/i.test(message);
+  return hasSyslogSeverity || hasLlamaCppLevel || hasTextSeverity;
+}
+
+function isError(item) {
+  const hasSyslogError = item.severity !== null && item.severity !== undefined
+    && Number.isFinite(Number(item.severity)) && Number(item.severity) <= 3;
+  const message = safeText(item.message);
+  return hasSyslogError
+    || /(?:^|\s)E\s+[a-z0-9_-]+(?:\s+[^:\n]+)?\s*:/i.test(message)
+    || /(?:^|\s)(?:ERROR|ERR|FATAL|CRITICAL)\s*:/i.test(message);
 }
 
 function modelLogSource(model) {
@@ -48,6 +67,7 @@ function setModelFilter(model) {
 }
 
 function renderWarnings(logs) {
+  logs = logs.filter(isWarning).slice(0, 6);
   warningsEl.replaceChildren();
   document.querySelector("#warning-count").textContent =
     `${logs.length} ${logs.length === 1 ? "Eintrag" : "Einträge"}`;
@@ -60,7 +80,7 @@ function renderWarnings(logs) {
   }
   for (const item of logs) {
     const row = document.createElement("div");
-    row.className = `warning ${item.severity <= 3 ? "error" : "warn"}`;
+    row.className = `warning ${isError(item) ? "error" : "warn"}`;
     const time = document.createElement("time");
     time.textContent = `[${formatTime(item.event_time || item.received_at)}]`;
     const source = document.createElement("strong");
@@ -72,6 +92,29 @@ function renderWarnings(logs) {
     row.append(time, source, message);
     warningsEl.append(row);
   }
+}
+
+function runSummaries(logs) {
+  const runs = new Map();
+  for (const item of logs) {
+    const task = safeText(item.message).match(/\btask\s+(\d+)\b/i)?.[1] ?? "latest";
+    if (!runs.has(task)) runs.set(task, {});
+    const run = runs.get(task);
+    const prompt = safeText(item.message).match(
+      /prompt eval time\s*=\s*[\d.]+\s*ms\s*\/\s*(\d+)\s*tokens.*?([\d.]+)\s*tokens per second/i,
+    );
+    const output = safeText(item.message).match(
+      /\|\s*eval time\s*=\s*[\d.]+\s*ms\s*\/\s*(\d+)\s*tokens.*?([\d.]+)\s*tokens per second/i,
+    );
+    if (prompt && !run.prompt) run.prompt = { tokens: Number(prompt[1]), rate: Number(prompt[2]) };
+    if (output && !run.output) run.output = { tokens: Number(output[1]), rate: Number(output[2]) };
+  }
+  return [...runs.values()].find(run => run.prompt || run.output) ?? null;
+}
+
+function modelLogs(instance) {
+  const source = modelLogSource(instance.model || "llama.cpp");
+  return currentLogs.filter(item => item.app_name === source);
 }
 
 function modelCard(target, instance) {
@@ -96,7 +139,28 @@ function modelCard(target, instance) {
   const prompt = Number(instance.prompt_tokens) || 0;
   const processed = Number(instance.prompt_tokens_processed) || 0;
   const generated = Number(instance.generated_tokens) || 0;
-  const used = Math.min(context, active ? Math.max(prompt, processed) + generated : 0);
+  const logs = modelLogs(instance);
+  const taskId = instance.task_id === null || instance.task_id === undefined
+    ? null : String(instance.task_id);
+  const activeProgress = logs.find(item => {
+    const message = safeText(item.message);
+    return /prompt processing/i.test(message)
+      && (!taskId || new RegExp(`\\btask\\s+${taskId}\\b`, "i").test(message));
+  });
+  const progressMatch = safeText(activeProgress?.message).match(
+    /prompt processing,\s*n_tokens\s*=\s*(\d+),\s*progress\s*=\s*([\d.]+),\s*t\s*=\s*[\d.]+\s*s\s*\/\s*([\d.]+)\s*tokens per second/i,
+  );
+  const processedNow = progressMatch ? Number(progressMatch[1]) : processed;
+  const lastRun = runSummaries(logs);
+  const promptRate = active
+    ? (instance.prompt_tokens_per_second || progressMatch?.[3])
+    : (instance.prompt_tokens_per_second || lastRun?.prompt?.rate);
+  const outputRate = active
+    ? instance.generation_tokens_per_second
+    : (instance.generation_tokens_per_second || lastRun?.output?.rate);
+  const used = Math.min(context, active
+    ? Number(instance.cached_tokens || 0) + processedNow + generated
+    : 0);
   const percent = context ? Math.min(100, (used / context) * 100) : 0;
   const cached = Math.min(used, Number(instance.cached_tokens) || 0);
   const cachedPercent = context ? Math.min(100, (cached / context) * 100) : 0;
@@ -121,8 +185,8 @@ function modelCard(target, instance) {
   const metrics = document.createElement("div");
   metrics.className = "model-metrics";
   for (const [label, value, color] of [
-    ["Prefill", rate(instance.prompt_tokens_per_second), "blue"],
-    ["Ausgabe", rate(instance.generation_tokens_per_second), "purple"],
+    ["Prefill", rate(promptRate), "blue"],
+    ["Ausgabe", rate(outputRate), "purple"],
     ["KV-Cache", `${Math.round(percent)}%`, "green"],
   ]) {
     const box = document.createElement("div");
@@ -165,8 +229,10 @@ function modelCard(target, instance) {
   card.append(slotHeading);
   if (!active) {
     const idle = document.createElement("div");
-    idle.className = "slot-idle";
-    idle.textContent = `Slot ${safeText(instance.slot_id ?? "—")} · Keine aktive Anfrage`;
+    idle.className = `slot-idle${lastRun ? " last-run" : ""}`;
+    idle.textContent = lastRun
+      ? `Letzter Lauf · Prefill ${number(lastRun.prompt?.tokens ?? 0)} Tokens (${rate(lastRun.prompt?.rate)}) · Ausgabe ${number(lastRun.output?.tokens ?? 0)} Tokens (${rate(lastRun.output?.rate)})`
+      : `Slot ${safeText(instance.slot_id ?? "—")} · Keine aktive Anfrage`;
     card.append(idle);
     return card;
   }
@@ -178,7 +244,9 @@ function modelCard(target, instance) {
   const slotState = document.createElement("strong");
   slotState.textContent = `Slot ${safeText(instance.slot_id ?? "—")} · ${state}`;
   const slotSpeed = document.createElement("span");
-  slotSpeed.textContent = rate(instance.generation_tokens_per_second || instance.prompt_tokens_per_second);
+  slotSpeed.textContent = rate(
+    instance.generation_tokens_per_second || promptRate,
+  );
   slotTop.append(slotState, slotSpeed);
   const slotTrack = document.createElement("div");
   slotTrack.className = "progress-track large";
@@ -187,15 +255,19 @@ function modelCard(target, instance) {
   slotTrack.append(slotCache, slotProcessed);
   const breakdown = document.createElement("div");
   breakdown.className = "slot-breakdown";
+  const progressLabel = progressMatch
+    ? `${number(processedNow)} Prefill-Tokens (${Math.round(Number(progressMatch[2]) * 100)} %) · ${rate(progressMatch[3])}`
+    : `${number(processedNow)} Prefill-Tokens`;
   breakdown.textContent =
-    `Cache: ${number(cached)} Tokens · Verarbeitet: ${number(Math.max(0, used - cached))} / ${number(context)} Tokens`;
+    `Cache: ${number(cached)} Tokens · ${progressLabel} · Ausgabe: ${number(generated)} Tokens`;
   slot.append(slotTop, slotTrack, breakdown);
   card.append(slot);
   return card;
 }
 
-function renderModels(targets) {
+function renderModels(targets, logs = currentLogs) {
   currentTargets = targets;
+  currentLogs = logs;
   modelsEl.replaceChildren();
   knownModels = targets.flatMap(target =>
     (target.metrics?.data?.instances ?? []).map(instance => ({
@@ -229,7 +301,7 @@ async function refreshLogs() {
   if (selectedModel) query.set("app_name", modelLogSource(selectedModel));
   const [logs, warnings] = await Promise.all([
     fetchJson(`/api/v1/logs?${query}`),
-    fetchJson("/api/v1/logs?severity_max=4&limit=6"),
+    fetchJson("/api/v1/logs?limit=500"),
   ]);
   renderLogs(logs);
   renderWarnings(warnings);
@@ -255,18 +327,29 @@ function renderLogs(logs) {
     model.className = "log-model-tag";
     model.textContent = sourceModel(item.app_name);
     const message = document.createElement("span");
-    message.className = `log-message${item.severity <= 4 ? " warn" : ""}`;
+    message.className = `log-message${isWarning(item) ? " warn" : ""}`;
     message.textContent = item.message;
     row.append(time, model, message);
     logsEl.append(row);
   }
 }
 
+function refreshLogs(logs = currentLogs) {
+  const visibleLogs = selectedModel
+    ? logs.filter(item => item.app_name === modelLogSource(selectedModel))
+    : logs.slice(0, 100);
+  renderLogs(visibleLogs);
+  renderWarnings(logs);
+}
+
 async function refresh() {
   try {
-    const targets = await fetchJson("/api/v1/targets");
-    renderModels(targets);
-    await refreshLogs();
+    const [targets, logs] = await Promise.all([
+      fetchJson("/api/v1/targets"),
+      fetchJson("/api/v1/logs?limit=500"),
+    ]);
+    renderModels(targets, logs);
+    refreshLogs(logs);
     connectionEl.className = "connection ok";
     connectionEl.lastChild.textContent = "Verbunden";
   } catch {

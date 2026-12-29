@@ -21,6 +21,8 @@ from dashboard.syslog import decode_octet_counted, parse_syslog
 logger = logging.getLogger("lokal-llm-dashboard")
 store = Store(settings.database)
 MAX_METRIC_BODY = 256 * 1024
+MAX_LOG_BATCH = 200
+MAX_LOG_BODY = 512 * 1024
 MAX_SYSLOG_FRAME = 1_048_576
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -196,14 +198,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self) -> None:
-        if urlparse(self.path).path != "/api/v1/metrics":
+        route = urlparse(self.path).path
+        if route not in {"/api/v1/metrics", "/api/v1/logs"}:
             self.send_json(404, {"detail": "Nicht gefunden"})
+            return
+        try:
+            is_loopback = ipaddress.ip_address(self.client_address[0]).is_loopback
+        except ValueError:
+            is_loopback = False
+        if not is_loopback and not isinstance(self.connection, ssl.SSLSocket):
+            self.send_json(426, {"detail": "Push aus dem LAN erfordert HTTPS"})
             return
         if not self.client_is_allowed(local_metrics_push=True):
             self.send_json(403, {"detail": "Quell-IP ist nicht zugelassen"})
             return
         if not settings.push_token:
-            self.send_json(503, {"detail": "Metrik-Push ist nicht konfiguriert"})
+            self.send_json(503, {"detail": "Push ist nicht konfiguriert"})
             return
         authorization = self.headers.get("Authorization", "")
         if not hmac.compare_digest(authorization, f"Bearer {settings.push_token}"):
@@ -214,22 +224,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_json(400, {"detail": "Ungueltige Content-Length"})
             return
-        if not 0 < length <= MAX_METRIC_BODY:
+        max_body = MAX_LOG_BODY if route == "/api/v1/logs" else MAX_METRIC_BODY
+        if not 0 < length <= max_body:
             self.send_json(413, {"detail": "Payloadgroesse ungueltig"})
             return
         try:
             payload = json.loads(self.rfile.read(length))
-            if (
-                not isinstance(payload, dict)
-                or payload.get("schema_version") != 1
-                or not isinstance(payload.get("target"), str)
-                or not isinstance(payload.get("instances", []), list)
-                or len(payload.get("instances", [])) > 64
-                or not all(isinstance(item, dict) for item in payload.get("instances", []))
-            ):
+            if not isinstance(payload, dict) or payload.get("schema_version") != 1:
                 raise ValueError("Ungueltiges Schema")
             target = payload["target"]
-            if not target or len(target) > 128 or not all(
+            if not isinstance(target, str) or not target or len(target) > 128 or not all(
                 char.isalnum() or char in "_.-" for char in target
             ):
                 raise ValueError("Ungueltige Ziel-ID")
@@ -240,8 +244,73 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if target not in known_ids:
             self.send_json(403, {"detail": "Ziel ist nicht konfiguriert"})
             return
-        row_id = store.add_metrics(target, payload)
-        self.send_json(202, {"accepted": True, "id": row_id})
+        if route == "/api/v1/metrics":
+            instances = payload.get("instances", [])
+            if not isinstance(instances, list) or len(instances) > 64 or not all(
+                isinstance(item, dict) for item in instances
+            ):
+                self.send_json(422, {"detail": "Ungueltige Metrik-Payload"})
+                return
+            row_id = store.add_metrics(target, payload)
+            self.send_json(202, {"accepted": True, "id": row_id})
+            return
+
+        events = payload.get("events")
+        if not isinstance(events, list) or not 0 < len(events) <= MAX_LOG_BATCH:
+            self.send_json(422, {"detail": "Ungueltiger Log-Batch"})
+            return
+        target_config = next(item for item in configured_targets() if item.get("id") == target)
+        hostname = str(target_config.get("hostname", target))
+        try:
+            for event in events:
+                if not isinstance(event, dict):
+                    raise ValueError("Log-Ereignis muss ein Objekt sein")
+                app_name = event.get("app_name")
+                message = event.get("message")
+                severity = event.get("severity", 6)
+                event_time = event.get("event_time")
+                if (
+                    not isinstance(app_name, str)
+                    or not app_name
+                    or len(app_name) > 48
+                    or not all(char.isalnum() or char in "_.-" for char in app_name)
+                    or not isinstance(message, str)
+                    or len(message.encode("utf-8")) > 256 * 1024
+                    or not isinstance(severity, int)
+                    or isinstance(severity, bool)
+                    or not 0 <= severity <= 7
+                    or (event_time is not None and (
+                        not isinstance(event_time, str) or len(event_time) > 64
+                    ))
+                ):
+                    raise ValueError("Ungueltiges Log-Ereignis")
+        except (UnicodeEncodeError, ValueError):
+            self.send_json(422, {"detail": "Ungueltige Log-Payload"})
+            return
+        for event in events:
+            message = event["message"]
+            store.add_log(
+                hostname,
+                event["app_name"],
+                event.get("severity", 6),
+                message,
+                message,
+                event.get("event_time"),
+            )
+        self.send_json(202, {"accepted": True, "count": len(events)})
+
+
+def make_https_server():
+    if bool(settings.https_cert) != bool(settings.https_key):
+        raise RuntimeError("LLD_HTTPS_CERT und LLD_HTTPS_KEY muessen gemeinsam gesetzt sein")
+    if not settings.https_cert:
+        return None
+    host = settings.https_host or "0.0.0.0"
+    server = ThreadingHTTPServer((host, settings.https_port), DashboardHandler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(str(settings.https_cert), str(settings.https_key))
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    return server
 
 
 def run() -> None:
@@ -252,6 +321,14 @@ def run() -> None:
     syslog_thread.start()
     http_server = ThreadingHTTPServer((settings.host, settings.port), DashboardHandler)
     http_server.daemon_threads = True
+    https_server = make_https_server()
+    https_thread = None
+    if https_server:
+        https_server.daemon_threads = True
+        https_thread = threading.Thread(target=https_server.serve_forever, daemon=True)
+        https_thread.start()
+        logger.info("Dashboard HTTPS lauscht auf https://%s:%s",
+                    settings.https_host or "0.0.0.0", settings.https_port)
     logger.info("Dashboard lauscht auf http://%s:%s", settings.host, settings.port)
     transport = "Syslog/TLS" if syslog_server.tls_context else "Syslog/TCP"
     logger.info("%s lauscht auf %s:%s", transport, settings.syslog_host, settings.syslog_port)
@@ -261,6 +338,11 @@ def run() -> None:
         logger.info("Beende Dashboard")
     finally:
         http_server.server_close()
+        if https_server:
+            https_server.shutdown()
+            https_server.server_close()
+        if https_thread:
+            https_thread.join(timeout=2)
         syslog_server.shutdown()
         syslog_server.server_close()
         syslog_thread.join(timeout=2)

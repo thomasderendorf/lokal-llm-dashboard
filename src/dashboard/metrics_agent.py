@@ -65,6 +65,7 @@ class SlotNormalizer:
             result.append({
                 "model": model_name or slot.get("model") or slot.get("model_alias") or "llama.cpp",
                 "slot_id": slot_id,
+                "task_id": task_id,
                 "state": state,
                 "is_processing": processing,
                 "context_tokens": slot.get("n_ctx"),

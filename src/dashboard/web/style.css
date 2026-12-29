@@ -81,7 +81,8 @@ main { display: grid; gap: 16px; }
 .slot-top { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 7px; color: #fff; }
 .slot-top span { color: #d8b4fe; }
 .slot-breakdown { margin-top: 7px; color: var(--muted); font-size: .66rem; overflow-wrap: anywhere; }
-.slot-idle { padding: 14px 8px; border: 1px dashed var(--border); border-radius: 8px; background: var(--panel); color: var(--dim); font-size: .72rem; font-style: italic; text-align: center; }
+.slot-idle { padding: 14px 8px; border: 1px dashed var(--border); border-radius: 8px; background: var(--panel); color: var(--dim); font-size: .72rem; font-style: italic; text-align: center; overflow-wrap: anywhere; }
+.slot-idle.last-run { color: var(--text); font-style: normal; text-align: left; }
 .empty { padding: 10px 4px; color: var(--muted); font-size: .82rem; }
 .log-card { min-width: 0; }
 .log-title-group { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }

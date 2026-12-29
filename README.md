@@ -38,15 +38,13 @@ lokale Datenbankdateien und `.env` sind von Git ausgeschlossen.
 
 ## Sender
 
-### Windows-Logzeilen
+### Windows
 
-`scripts/windows/start-llama-server.example.bat` zeigt, wie der Server als
-Unterprozess gestartet wird. Der Agent nimmt stdout und stderr entgegen,
-puffert voruebergehend in einer lokalen SQLite-Spooldatei und sendet
-RFC-5424-Meldungen mit RFC-6587-Framing ueber TLS an den Syslog-Empfaenger.
-Bei vollem Puffer werden die aeltesten Zeilen verworfen; nach einem
-Verbindungsabbruch kann eine Batch doppelt ankommen. Das Beispiel muss lokal
-mit Zielname, Installationspfaden und Serverzertifikat-CA angepasst werden.
+`scripts/windows/start-server-papa.example.bat` ist eine einzelne Startdatei
+mit eingebettetem PowerShell-Sender. Sie liest die vorhandene llama.cpp-
+Logdatei und fragt lokal `/slots` sowie `/metrics` ab. Metriken und Log-Batches
+werden mit Bearer-Token ueber HTTPS gesendet. Der Windows-Sender braucht keine
+zusaetzlichen Python-Pakete; sein Token wird DPAPI-geschuetzt gespeichert.
 
 ### Slot-Telemetrie
 
@@ -81,11 +79,15 @@ zur Slot-Telemetrie werden gesendet.
 | `LLD_SYSLOG_PORT` | `5514` | Syslog/TCP-Port |
 | `LLD_DATABASE` | `data/dashboard.sqlite3` | SQLite-Datenbank |
 | `LLD_TARGETS` | `config/targets.toml` | Zielkonfiguration |
-| `LLD_PUSH_TOKEN` | nicht gesetzt | Bearer-Token fuer Metrik-Push |
+| `LLD_PUSH_TOKEN` | nicht gesetzt | Bearer-Token fuer Metrik- und Log-Push |
+| `LLD_HTTPS_HOST` | deaktiviert | HTTPS-Bind-Adresse fuer Pushes aus dem LAN |
+| `LLD_HTTPS_PORT` | `8443` | HTTPS-Port |
+| `LLD_HTTPS_CERT` / `LLD_HTTPS_KEY` | nicht gesetzt | PEM-Zertifikat und Schluessel aktivieren HTTPS |
 | `LLD_SYSLOG_TLS_CERT` / `LLD_SYSLOG_TLS_KEY` | nicht gesetzt | PEM-Zertifikat und Schluessel aktivieren Syslog/TLS |
 | `LLD_SYSLOG_CLIENT_CA` | nicht gesetzt | CA fuer verpflichtende Client-Zertifikate |
 
-Ohne `LLD_PUSH_TOKEN` weist der Metrik-Endpunkt Schreibzugriffe ab. Der
+Ohne `LLD_PUSH_TOKEN` weisen die Push-Endpunkte Schreibzugriffe ab. LAN-Pushes
+erfordern HTTPS; HTTP-Pushes sind nur von Loopback erlaubt. Der
 Syslog-Empfaenger ist ohne TLS im Entwicklungsstand nur fuer lokale Tests
 gedacht. Wenn Client-CA gesetzt ist, muessen Syslog-Sender ein Client-
 Zertifikat vorweisen.
