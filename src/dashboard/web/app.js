@@ -416,7 +416,6 @@ function modelCard(target, instance) {
   const active = Boolean(instance.is_processing);
   const state = safeText(instance.state ?? (active ? "busy" : "idle")).toUpperCase();
   const context = Number(instance.context_tokens) || 0;
-  const prompt = Number(instance.prompt_tokens) || 0;
   const processed = Number(instance.prompt_tokens_processed) || 0;
   const generated = Number(instance.generated_tokens) || 0;
   const logs = modelLogs(instance);
@@ -439,15 +438,17 @@ function modelCard(target, instance) {
     ? instance.generation_tokens_per_second
     : (instance.generation_tokens_per_second || lastRun?.output?.rate);
   const progressFraction = progressMatch ? Number(progressMatch[2]) : null;
-  const promptTotal = prompt > 0
-    ? prompt
-    : (progressFraction > 0 && progressFraction <= 1
-      ? Math.round(processedNow / progressFraction)
-      : 0);
   const prefillActive = active && state === "PREFILL";
-  const numericPromptRate = Number(promptRate);
-  const etaSeconds = prefillActive && promptTotal > 0 && numericPromptRate > 0
-    ? Math.max(0, (promptTotal - processedNow) / numericPromptRate)
+  const logProcessedTokens = Number(progressMatch?.[1]);
+  const logPromptRate = Number(progressMatch?.[3]);
+  const etaSeconds = prefillActive
+    && Number.isFinite(logProcessedTokens)
+    && Number.isFinite(progressFraction)
+    && progressFraction > 0
+    && progressFraction <= 1
+    && Number.isFinite(logPromptRate)
+    && logPromptRate > 0
+    ? Math.max(0, logProcessedTokens * (1 - progressFraction) / progressFraction / logPromptRate)
     : null;
   const used = Math.min(context, active
     ? Number(instance.cached_tokens || 0) + processedNow + generated
@@ -538,7 +539,7 @@ function modelCard(target, instance) {
     : `Slot ${safeText(instance.slot_id ?? "—")} · ${state}`;
   const slotSpeed = document.createElement("span");
   if (etaSeconds !== null && Number.isFinite(etaSeconds)) {
-    slotSpeed.textContent = `ETA: ${formatEta(etaSeconds)} (${number(promptRate)} t/s)`;
+    slotSpeed.textContent = `ETA: ${formatEta(etaSeconds)} (${number(logPromptRate)} t/s)`;
   } else {
     slotSpeed.textContent = rate(
       instance.generation_tokens_per_second || promptRate,
