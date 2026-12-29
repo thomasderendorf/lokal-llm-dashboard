@@ -68,6 +68,19 @@ class WindowsSenderTests(unittest.TestCase):
         self.assertIn(r"Join-Path $env:LOCALAPPDATA 'lokal-llm-dashboard'", source)
         self.assertIn("'push-token.dpapi'", source)
 
+    def test_configure_writes_one_set_line_per_variable(self):
+        source = SENDER_TEMPLATE.read_text(encoding="utf-8")
+        block = source.split("$lines = @(\n", 1)[1].split("\n  )", 1)[0]
+        entries = [line.strip() for line in block.splitlines() if line.strip()]
+        set_entries = [entry for entry in entries if 'set "LLD_' in entry]
+
+        self.assertEqual(len(set_entries), 13)
+        for index, entry in enumerate(set_entries):
+            with self.subTest(entry=entry):
+                self.assertTrue(entry.startswith('(\'set "LLD_'), entry)
+                suffix = "')," if index < len(set_entries) - 1 else "')"
+                self.assertTrue(entry.endswith(suffix), entry)
+
     def test_taskkill_is_enabled_by_default_and_can_be_disabled(self):
         source = SENDER_TEMPLATE.read_text(encoding="utf-8")
 

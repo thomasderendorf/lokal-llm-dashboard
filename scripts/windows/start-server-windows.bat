@@ -198,19 +198,19 @@ if ($env:LLD_WRAPPER_MODE -eq 'configure') {
     '@echo off',
     'rem Lokale Standortkonfiguration; nicht in Git ablegen.',
     'rem Bei Aenderungen: start-server-windows.bat --configure erneut ausfuehren.',
-    'set "LLD_LOCAL_DIR=' + $configDir + '"',
-    'set "LLD_DASHBOARD_BASE=' + $dashboardBase + '"',
-    'set "LLD_CERTIFICATE_SHA256=' + $certificateSha256 + '"',
-    'set "LLD_TARGET=' + $target + '"',
-    'set "LLD_MODEL=' + $model + '"',
-    'set "LLD_APP_NAME=' + $appName + '"',
-    'set "LLD_LOCAL_BASE=' + $localBase + '"',
-    'set "LLD_LLAMA_EXE=' + $llamaExe + '"',
-    'set "LLD_LLAMA_OPTS=' + $llamaOpts + '"',
-    'set "LLD_LOGFILE=' + $logFile + '"',
-    'set "LLD_OLDLOG=' + $oldLog + '"',
-    'set "LLD_LLAMA_CACHE=' + $llamaCache + '"',
-    'set "LLD_KILL_BEFORE_START=' + $killBeforeStart + '"'
+    ('set "LLD_LOCAL_DIR=' + $configDir + '"'),
+    ('set "LLD_DASHBOARD_BASE=' + $dashboardBase + '"'),
+    ('set "LLD_CERTIFICATE_SHA256=' + $certificateSha256 + '"'),
+    ('set "LLD_TARGET=' + $target + '"'),
+    ('set "LLD_MODEL=' + $model + '"'),
+    ('set "LLD_APP_NAME=' + $appName + '"'),
+    ('set "LLD_LOCAL_BASE=' + $localBase + '"'),
+    ('set "LLD_LLAMA_EXE=' + $llamaExe + '"'),
+    ('set "LLD_LLAMA_OPTS=' + $llamaOpts + '"'),
+    ('set "LLD_LOGFILE=' + $logFile + '"'),
+    ('set "LLD_OLDLOG=' + $oldLog + '"'),
+    ('set "LLD_LLAMA_CACHE=' + $llamaCache + '"'),
+    ('set "LLD_KILL_BEFORE_START=' + $killBeforeStart + '"')
   )
   [IO.File]::WriteAllLines($configFile, $lines, [Text.Encoding]::ASCII)
   Write-Host 'Lokale Konfiguration gespeichert.'
