@@ -150,7 +150,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.send_json(400, {"detail": "Ungueltiger limit-Wert"})
                 return
             hostname = query.get("hostname", [None])[0]
-            self.send_json(200, store.recent_logs(limit, hostname))
+            app_name = query.get("app_name", [None])[0]
+            try:
+                severity_max = (
+                    int(query["severity_max"][0]) if "severity_max" in query else None
+                )
+            except ValueError:
+                self.send_json(400, {"detail": "Ungueltiger severity_max-Wert"})
+                return
+            if severity_max is not None and not 0 <= severity_max <= 7:
+                self.send_json(400, {"detail": "severity_max muss zwischen 0 und 7 liegen"})
+                return
+            self.send_json(
+                200,
+                store.recent_logs(limit, hostname, app_name, severity_max),
+            )
         elif parsed.path == "/":
             self.send_file(WEB_DIR / "index.html")
         elif parsed.path.startswith("/static/"):

@@ -97,6 +97,23 @@ class ApiTests(unittest.TestCase):
             syslog_server.server_close()
             thread.join(timeout=2)
 
+    def test_log_api_filters_by_model_and_maximum_severity(self):
+        self.store.add_log("llm-windows-01.example.invalid", "llama-server-demo-a",
+                           4, "warning", "raw warning")
+        self.store.add_log("llm-windows-01.example.invalid", "llama-server-demo-b",
+                           6, "info", "raw info")
+        status, body = self.request(
+            "GET", "/api/v1/logs?app_name=llama-server-demo-a&severity_max=4"
+        )
+        self.assertEqual(status, 200)
+        logs = json.loads(body)
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0]["message"], "warning")
+
+    def test_log_api_rejects_invalid_severity(self):
+        status, _ = self.request("GET", "/api/v1/logs?severity_max=8")
+        self.assertEqual(status, 400)
+
     def test_disallowed_ipv4_source_is_rejected(self):
         restricted = replace(
             self.settings,

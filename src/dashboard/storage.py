@@ -87,19 +87,28 @@ class Store:
                 )
             return row_id
 
-    def recent_logs(self, limit: int = 100, hostname: str | None = None) -> list[dict[str, Any]]:
+    def recent_logs(
+        self, limit: int = 100, hostname: str | None = None,
+        app_name: str | None = None, severity_max: int | None = None,
+    ) -> list[dict[str, Any]]:
         limit = max(1, min(limit, 500))
         with closing(self.connect()) as db, db:
+            conditions = []
+            parameters: list[Any] = []
             if hostname:
-                rows = db.execute(
-                    """SELECT * FROM logs WHERE hostname = ?
-                       ORDER BY id DESC LIMIT ?""",
-                    (hostname, limit),
-                ).fetchall()
-            else:
-                rows = db.execute(
-                    "SELECT * FROM logs ORDER BY id DESC LIMIT ?", (limit,)
-                ).fetchall()
+                conditions.append("hostname = ?")
+                parameters.append(hostname)
+            if app_name:
+                conditions.append("app_name = ?")
+                parameters.append(app_name)
+            if severity_max is not None:
+                conditions.append("severity <= ?")
+                parameters.append(severity_max)
+            where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+            parameters.append(limit)
+            rows = db.execute(
+                f"SELECT * FROM logs {where} ORDER BY id DESC LIMIT ?", parameters
+            ).fetchall()
             return [dict(row) for row in rows]
 
     def add_metrics(self, target: str, payload: dict[str, Any]) -> int:

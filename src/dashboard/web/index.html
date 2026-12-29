@@ -4,29 +4,52 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Lokal LLM Dashboard</title>
+  <title>LLM Nodes Monitor</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header>
-    <div>
-      <p class="eyebrow">Lokale Inferenz</p>
-      <h1>LLM Dashboard</h1>
+    <div class="header-title">
+      <span class="pulse-dot" aria-hidden="true"></span>
+      <h1>LLM Nodes Monitor</h1>
+      <span class="tag-local">LOKALES NETZ</span>
     </div>
     <div id="connection" class="connection"><span class="dot"></span>Verbinde …</div>
   </header>
+
   <main>
-    <section>
-      <div class="section-heading">
-        <h2>Server</h2><span id="target-count" class="muted"></span>
+    <section class="card warnings-card" aria-labelledby="warnings-title">
+      <div class="card-header">
+        <h2 id="warnings-title" class="section-title">⚠ Letzte Warnungen &amp; Fehler (Neueste oben)</h2>
+        <span id="warning-count" class="mono count-label">0 Einträge</span>
       </div>
-      <div id="targets" class="target-grid"></div>
+      <div id="warnings" class="warnings-list" aria-live="polite"></div>
     </section>
-    <section>
-      <div class="section-heading">
-        <h2>Live-Logs</h2>
-        <label class="filter">Ziel
-          <select id="host-filter"><option value="">Alle Ziele</option></select>
+
+    <div class="legend-strip">
+      <div class="legend-items">
+        <span class="legend-item"><i class="dot-sq cached"></i>Cache-Tokens</span>
+        <span class="legend-item"><i class="dot-sq computed"></i>Verarbeitete Tokens</span>
+        <span class="legend-item"><i class="dot-sq pending"></i>Freier Kontext</span>
+      </div>
+      <span class="legend-tip">Tipp: Klick auf eine Modell-Karte filtert den Live-Logstrom.</span>
+    </div>
+
+    <section aria-label="LLM-Modelle">
+      <div id="models" class="models-grid"></div>
+      <p id="no-models" class="empty" hidden>Warte auf Slot-Telemetrie.</p>
+    </section>
+
+    <section class="card log-card" aria-labelledby="logs-title">
+      <div class="card-header log-heading">
+        <div class="log-title-group">
+          <h2 id="logs-title" class="section-title">Live Syslog Stream (Neueste oben)</h2>
+          <span id="log-filter-status" class="count-label">Filter: Alle Modelle</span>
+        </div>
+        <label class="model-filter">Modell
+          <select id="model-filter" aria-label="Log-Modell filtern">
+            <option value="">Alle Modelle anzeigen</option>
+          </select>
         </label>
       </div>
       <div id="logs" class="logs" aria-live="polite"></div>
