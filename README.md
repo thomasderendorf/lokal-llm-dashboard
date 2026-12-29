@@ -52,7 +52,7 @@ mit Zielname, Installationspfaden und Serverzertifikat-CA angepasst werden.
 
 Der lokale Agent fragt nur den eigenen llama.cpp-Slots-Endpunkt ab und sendet
 eine normalisierte Momentaufnahme an die Dashboard-API. Der Dashboard-Push
-muss HTTPS nutzen:
+muss HTTPS nutzen; HTTP ist ausschliesslich fuer IPv4-Loopback erlaubt:
 
 ```sh
 LLD_PUSH_TOKEN='aus sicherer Quelle' PYTHONPATH=src \

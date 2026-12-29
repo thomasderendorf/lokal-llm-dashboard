@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import ipaddress
 import json
 import os
 import ssl
 import time
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -89,8 +91,19 @@ def push_json(
     url: str, payload: dict, token: str, timeout: float,
     ca_file: str | None = None,
 ) -> None:
-    if not url.lower().startswith("https://"):
-        raise ValueError("Dashboard-Push muss HTTPS verwenden")
+    parsed = urlsplit(url)
+    loopback_http = False
+    if parsed.scheme.lower() == "http" and parsed.hostname:
+        if parsed.hostname.casefold() == "localhost":
+            loopback_http = True
+        else:
+            try:
+                address = ipaddress.ip_address(parsed.hostname)
+                loopback_http = address.version == 4 and address.is_loopback
+            except ValueError:
+                pass
+    if parsed.scheme.lower() != "https" and not loopback_http:
+        raise ValueError("Dashboard-Push muss HTTPS oder HTTP auf IPv4-Loopback verwenden")
     body = json.dumps(payload, separators=(",", ":")).encode()
     request = Request(
         url,
@@ -102,8 +115,10 @@ def push_json(
             "Accept": "application/json",
         },
     )
-    context = ssl.create_default_context(cafile=ca_file)
-    with urlopen(request, timeout=timeout, context=context) as response:
+    options = {"timeout": timeout}
+    if parsed.scheme.lower() == "https":
+        options["context"] = ssl.create_default_context(cafile=ca_file)
+    with urlopen(request, **options) as response:
         if response.status not in (200, 202):
             raise RuntimeError(f"Dashboard antwortete mit HTTP {response.status}")
 
@@ -115,7 +130,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--slots-url", action="append",
         help="lokale Slots-URL; mehrfach verwendbar fuer mehrere llama-server-Prozesse",
     )
-    parser.add_argument("--dashboard-url", required=True, help="vollstaendige HTTPS-URL zu /api/v1/metrics")
+    parser.add_argument(
+        "--dashboard-url", required=True,
+        help="HTTPS-URL oder HTTP-URL auf IPv4-Loopback zu /api/v1/metrics",
+    )
     parser.add_argument(
         "--model-name", action="append",
         help="optionales Modell-Label, in derselben Reihenfolge wie --slots-url",

@@ -53,9 +53,15 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(updated[1]["prompt_tokens_per_second"], 10.0)
         self.assertEqual(updated[1]["generation_tokens_per_second"], 5.0)
 
-    def test_metrics_push_requires_https_and_uses_bearer_token(self):
+    def test_metrics_push_requires_https_except_for_loopback(self):
         with self.assertRaises(ValueError):
+            push_json("http://dashboard.example.invalid/metrics", {}, "secret", 1)
+        response = MagicMock()
+        response.status = 202
+        response.__enter__.return_value = response
+        with patch("dashboard.metrics_agent.urlopen", return_value=response) as opener:
             push_json("http://127.0.0.1/metrics", {}, "secret", 1)
+        self.assertNotIn("context", opener.call_args.kwargs)
         response = MagicMock()
         response.status = 202
         response.__enter__.return_value = response
