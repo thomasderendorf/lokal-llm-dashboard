@@ -70,8 +70,8 @@ function renderTargets(targets) {
     }
     const updated = document.createElement("p");
     updated.className = "empty";
-    updated.textContent = metrics?.received_at
-      ? `Telemetrie empfangen: ${formatTime(metrics.received_at)}`
+    updated.textContent = target.metrics?.received_at
+      ? `Telemetrie empfangen: ${formatTime(target.metrics.received_at)}`
       : "Warte auf Push-Daten";
     card.append(updated);
     targetsEl.append(card);
