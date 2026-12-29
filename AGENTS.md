@@ -10,6 +10,13 @@
 - Fuer Entwicklung und Vorschau duerfen die laufend aktualisierten Live-Metriken
   und Logs des Dashboards lesend verwendet werden. Zugangsdaten und
   standortspezifische Verbindungsdaten gehoeren nicht in Git.
+- Das lokale Entwicklungsdashboard wird mit `PYTHONPATH=src python -m
+  dashboard.dev` gestartet. Der Datenmodus ist standardmaessig Live; Statisch
+  wird nur ueber den lokalen Schalter bewusst ausgewaehlt. Der Live-Modus darf
+  ausschliesslich die Dashboard-GET-Endpunkte fuer Ziele/Metriken und Logs ueber
+  den lokalen Proxy lesen. Keine Datenbankkopien erstellen. Die Live-Quell-URL
+  steht nur in der ignorierten `.dev.env`; `LLD_DEV_MODE` wird auf 901 nicht
+  aktiviert.
 - Ziel und bei Bedarf Mockup werden zuerst gemeinsam abgestimmt. Danach gilt
   ein bestaetigter Arbeitsplan fuer Umsetzung, Tests und den abschliessenden
   Rollout auf 901. Zwischenfreigaben sind nicht noetig, solange Umfang und
