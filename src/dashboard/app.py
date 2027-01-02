@@ -221,11 +221,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return False
         return any(address in network for network in settings.allowed_ipv4_cidrs)
 
+    def client_is_loopback(self) -> bool:
+        try:
+            return ipaddress.ip_address(self.client_address[0]).is_loopback
+        except ValueError:
+            return False
+
     def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/healthz":
+            if not self.client_is_loopback():
+                self.send_json(403, {"detail": "Healthcheck ist nur lokal verfuegbar"})
+                return
+            self.send_json(200, {"status": "ok"})
+            return
         if not self.client_is_allowed():
             self.send_json(403, {"detail": "Quell-IP ist nicht zugelassen"})
             return
-        parsed = urlparse(self.path)
         if parsed.path == "/api/v1/dev-mode":
             self.send_json(200, {"enabled": settings.dev_mode})
         elif parsed.path == "/api/v1/config":
@@ -274,8 +286,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         200,
                         {"url": f"{base_url.rstrip('/')}/dashboard"},
                     )
-        elif parsed.path == "/healthz":
-            self.send_json(200, {"status": "ok"})
         elif parsed.path == "/api/v1/targets":
             query = parse_qs(parsed.query)
             if settings.dev_mode and query.get("source") == ["live"]:

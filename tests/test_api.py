@@ -79,6 +79,23 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(body)[0]["status"]["configured"])
 
+    def test_loopback_healthcheck_bypasses_client_allowlist_but_api_does_not(self):
+        restricted = replace(
+            self.settings,
+            allowed_ipv4_cidrs=(ipaddress.ip_network("192.0.2.0/24"),),
+        )
+        with patch.object(dashboard, "settings", restricted):
+            health_status, health_body = self.request("GET", "/healthz")
+            api_status, _ = self.request("GET", "/api/v1/config")
+        self.assertEqual(health_status, 200)
+        self.assertEqual(json.loads(health_body), {"status": "ok"})
+        self.assertEqual(api_status, 403)
+
+    def test_healthcheck_is_not_available_to_non_loopback_clients(self):
+        handler = dashboard.DashboardHandler.__new__(dashboard.DashboardHandler)
+        handler.client_address = ("192.0.2.10", 12345)
+        self.assertFalse(handler.client_is_loopback())
+
     def test_target_exposes_disk_cache_only_as_host_scoped_metric(self):
         self.settings.targets.write_text(
             '[[targets]]\nid="llm-windows-01"\nname="Windows LLM Server"\n'

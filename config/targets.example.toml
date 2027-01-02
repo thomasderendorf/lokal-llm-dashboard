@@ -11,6 +11,7 @@ os = "windows"
 url = "http://llm-windows-01.example.invalid:9931"
 health_path = "/health"
 # Optional: environment variable name containing a Bearer token; never put a token here.
+# If api_key_env is set, url must use HTTPS with a valid certificate. HTTP is anonymous only.
 # api_key_env = "LLD_TARGET_WINDOWS_API_KEY"
 
 [[targets.models]]

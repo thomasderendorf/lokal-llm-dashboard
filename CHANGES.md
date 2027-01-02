@@ -2,6 +2,26 @@
 
 ## Unveröffentlicht
 
+- Eigenständiges, unprivilegiertes Container-Image mit Healthcheck und Compose-
+  Betriebsbeispiel ergänzt. Der Containerbetrieb erfordert Docker Compose ab
+  Version 2.24. PR-CI prüft Änderungen; GHCR veröffentlicht nur
+  nach erfolgreichen Tests bei strikt validierten SemVer-Tags ein
+  versioniertes Image samt Digest, ohne `latest`. Installations-, SQLite-
+  Übernahme-, Backup-, Update- und Rollback-Hinweise ergänzt. Build-Kontext
+  schließt lokale Geheimnisse, Zertifikate und persistente Daten aus; optionale
+  Target-Tokens werden zur Laufzeit aus einer geschützten Env-Datei injiziert.
+  Compose wendet auf env_file-Werte die Dotenv-Interpolation an; die Werte in
+  `secrets/targets.env` müssen daher einfache `KEY=WERT`-Zeilen ohne `$`,
+  Anführungszeichen und Backticks sein.
+  Healthcheck bleibt bei enger API-Allowlist lokal nutzbar; authentifizierte
+  Pulls erfordern HTTPS mit Zertifikatsprüfung und folgen keinen Redirects;
+  HTTP bleibt nur für anonyme Targets zulässig. Python-Basis und Build-Backend
+  sind fest gepinnt.
+- Der Container-Update-/Rollback-Smoke-Test setzt die Berechtigungen des
+  synthetischen Testzertifikats und -schlüssels nach der Generierung auf 0644:
+  `openssl req -keyout` erzeugt die `key.pem` mit Modus 0600, woran der
+  unprivilegierte Container-Benutzer (UID 10001) beim Starten des HTTPS-
+  Listeners scheitern würde. Nur Testinfrastruktur; keine Laufzeitänderung.
 - Metrik-Erfassung auf zentralen Pull umgestellt; Targets konfigurieren ihre
   llama-server-Endpunkte und Pull-Abstände.
 - Push-API, Push-Token-Konfiguration, Metrik-Push-Agent und Windows-HTTPS-

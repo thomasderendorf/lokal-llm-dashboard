@@ -1,13 +1,17 @@
+import logging
+import os
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from dashboard.config import Settings
 from dashboard.puller import (
     DISK_CACHE_METRIC,
     MetricsScheduler,
+    RejectRedirectHandler,
     parse_host_disk_cache_bytes,
     parse_pull_target,
 )
@@ -52,6 +56,123 @@ class PullerTests(unittest.TestCase):
         self.assertEqual(self.store.source_states()["host/q4"]["metrics"]["last_error"],
                          "Model-scoped metrics not verified")
         self.assertEqual(self.store.target_states()["host"]["consecutive_failures"], 0)
+
+    def test_api_key_env_is_resolved_and_bearer_token_is_not_logged(self):
+        api_key_env = "LLD_TEST_TARGET_API_KEY"
+        token = "synthetic-test-token"
+        requests = []
+
+        class FakeResponse:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=-1):
+                return self.body
+
+        class FakeOpener:
+            def open(self, request, timeout):
+                requests.append(request)
+                body = b"[]" if "/slots?" in request.full_url else b""
+                return FakeResponse(body)
+
+        self.write(
+            f'[[targets]]\nid="host"\nurl="https://target.example.invalid"\n'
+            f'api_key_env="{api_key_env}"\n'
+            '[[targets.models]]\nid="m"\nname="Model"\nroute_model="Model"\n'
+        )
+        target = parse_pull_target({
+            "id": "host",
+            "url": "https://target.example.invalid",
+            "api_key_env": api_key_env,
+            "models": [{"id": "m", "name": "Model", "route_model": "Model"}],
+        })
+        self.assertEqual(target.api_key_env, api_key_env)
+
+        logger = logging.getLogger("lokal-llm-dashboard.puller")
+        logged_messages = []
+
+        class CaptureLogs(logging.Handler):
+            def emit(self, record):
+                logged_messages.append(record.getMessage())
+
+        capture = CaptureLogs()
+        logger.addHandler(capture)
+        try:
+            with patch.dict(os.environ, {api_key_env: token}), patch(
+                "dashboard.puller.build_opener", return_value=FakeOpener()
+            ) as build_opener:
+                MetricsScheduler(self.store, self.settings).run_once()
+        finally:
+            logger.removeHandler(capture)
+
+        self.assertTrue(
+            len(requests) == 2
+            and all(
+                request.get_header("Authorization") == f"Bearer {token}"
+                for request in requests
+            ),
+            "Bearer token was not propagated to each HTTPS pull request",
+        )
+        self.assertTrue(
+            build_opener.call_count == 2
+            and all(call.args == (RejectRedirectHandler,) for call in build_opener.call_args_list),
+            "Authenticated requests did not use the redirect-rejecting opener",
+        )
+        self.assertFalse(
+            any(token in message for message in logged_messages),
+            "Bearer token appeared in puller logs",
+        )
+
+    def test_api_key_env_rejects_http_target_without_requesting_it(self):
+        self.write(
+            '[[targets]]\nid="host"\nurl="http://target.example.invalid"\n'
+            'api_key_env="LLD_TEST_TARGET_API_KEY"\n'
+            '[[targets.models]]\nid="m"\nname="Model"\nroute_model="Model"\n'
+        )
+        self.assertIsNone(parse_pull_target({
+            "id": "host",
+            "url": "http://target.example.invalid",
+            "api_key_env": "LLD_TEST_TARGET_API_KEY",
+            "models": [{"id": "m", "name": "Model", "route_model": "Model"}],
+        }))
+        with patch.dict(os.environ, {"LLD_TEST_TARGET_API_KEY": "synthetic-test-token"}), \
+             patch("dashboard.puller.fetch_json") as fetch_json, \
+             patch("dashboard.puller.fetch_text") as fetch_text:
+            MetricsScheduler(self.store, self.settings).run_once()
+        fetch_json.assert_not_called()
+        fetch_text.assert_not_called()
+
+    def test_authenticated_redirects_are_rejected_for_all_destinations(self):
+        opener = build_opener(RejectRedirectHandler)
+        redirect_handlers = [
+            handler for handler in opener.handlers
+            if isinstance(handler, HTTPRedirectHandler)
+        ]
+        self.assertEqual(len(redirect_handlers), 1)
+        self.assertIs(type(redirect_handlers[0]), RejectRedirectHandler)
+        handler = redirect_handlers[0]
+        token = "synthetic-redirect-token"
+        redirects = (
+            ("https://target.example.invalid/slots", "https://target.example.invalid/new"),
+            ("https://target.example.invalid/slots", "https://other.example.invalid/new"),
+            ("https://target.example.invalid/slots", "http://target.example.invalid/new"),
+        )
+        for source, destination in redirects:
+            with self.subTest(destination=destination):
+                request = Request(source, headers={"Authorization": f"Bearer {token}"})
+                self.assertIsNone(
+                    handler.redirect_request(
+                        request, None, 302, "Found",
+                        {"Location": destination}, destination,
+                    ),
+                    "Authenticated redirects must never be followed",
+                )
 
     def test_disk_cache_metric_requires_a_valid_global_gauge_sample(self):
         exposition = (
