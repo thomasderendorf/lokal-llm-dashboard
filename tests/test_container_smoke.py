@@ -57,6 +57,55 @@ class ContainerSmokeTests(unittest.TestCase):
 
         self.assertEqual(health_requests, [])
 
+    def test_smoke_makes_generated_certificates_readable_for_container_user(self):
+        tree = ast.parse(SMOKE_TEST.read_text(encoding="utf-8"))
+        openssl_lines = []
+        chmod_calls = []
+        https_start_lines = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if "openssl" in ast.unparse(node):
+                openssl_lines.append(node.lineno)
+            if (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "chmod"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value == 0o644
+            ):
+                chmod_calls.append((node.lineno, ast.unparse(node.func.value)))
+            if (
+                isinstance(node.func, ast.Name)
+                and node.func.id == "start_container"
+                and any(
+                    keyword.arg == "https"
+                    and isinstance(keyword.value, ast.Constant)
+                    and bool(keyword.value.value)
+                    for keyword in node.keywords
+                )
+            ):
+                https_start_lines.append(node.lineno)
+
+        self.assertEqual(len(openssl_lines), 1)
+        self.assertTrue(https_start_lines, "smoke test must start an HTTPS container")
+        openssl_line = openssl_lines[0]
+        self.assertLess(openssl_line, min(https_start_lines))
+        fixed = {"cert.pem": False, "key.pem": False}
+        for lineno, target in chmod_calls:
+            self.assertGreater(lineno, openssl_line)
+            self.assertLess(lineno, min(https_start_lines))
+            for name in fixed:
+                if name in target:
+                    fixed[name] = True
+        self.assertEqual(
+            fixed,
+            {"cert.pem": True, "key.pem": True},
+            "cert.pem and key.pem must be made readable before the HTTPS "
+            "container starts; the container user (UID 10001) cannot read "
+            "openssl's default 0600 key",
+        )
+
     def test_health_wait_uses_docker_health_state_not_published_port(self):
         with patch.object(
             container_smoke,

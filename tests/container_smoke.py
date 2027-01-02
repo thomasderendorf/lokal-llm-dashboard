@@ -236,6 +236,10 @@ route_model = "fixture"
                 check=True,
                 capture_output=True,
             )
+            # openssl creates key.pem with mode 0600; the unprivileged
+            # container user (UID 10001) must read both files to start TLS.
+            (cert_dir / "cert.pem").chmod(0o644)
+            (cert_dir / "key.pem").chmod(0o644)
             assert_old_database_migration(before_image, volume, root)
 
             start_container(name, before_image, volume, targets, gateway, cert_dir)

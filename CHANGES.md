@@ -17,6 +17,11 @@
   Pulls erfordern HTTPS mit Zertifikatsprüfung und folgen keinen Redirects;
   HTTP bleibt nur für anonyme Targets zulässig. Python-Basis und Build-Backend
   sind fest gepinnt.
+- Der Container-Update-/Rollback-Smoke-Test setzt die Berechtigungen des
+  synthetischen Testzertifikats und -schlüssels nach der Generierung auf 0644:
+  `openssl req -keyout` erzeugt die `key.pem` mit Modus 0600, woran der
+  unprivilegierte Container-Benutzer (UID 10001) beim Starten des HTTPS-
+  Listeners scheitern würde. Nur Testinfrastruktur; keine Laufzeitänderung.
 - Metrik-Erfassung auf zentralen Pull umgestellt; Targets konfigurieren ihre
   llama-server-Endpunkte und Pull-Abstände.
 - Push-API, Push-Token-Konfiguration, Metrik-Push-Agent und Windows-HTTPS-
