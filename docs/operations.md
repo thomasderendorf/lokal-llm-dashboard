@@ -20,6 +20,10 @@
   Zertifikatsprüfung verwenden; authentifiziertes HTTP wird abgelehnt, damit
   Bearer-Tokens nicht unverschlüsselt übertragen werden. HTTP bleibt nur für
   Targets ohne Token zulässig.
+- Werte in `secrets/targets.env` müssen einfache `KEY=WERT`-Zeilen ohne `$`,
+  Anführungszeichen und Backticks sein: Compose wendet auf env_file-Werte die
+  Dotenv-Interpolation an. Ein Token mit `$` wird verstümmelt, die
+  Authentifizierung schlägt dann fehl (erkennbar an 401/403 der Target-API).
 - Syslog-Hostname ist keine kryptografische Identität. Ohne Client-Zertifikate
   muss der Empfänger durch Firewall-Regeln auf bekannte Sender begrenzt sein.
 - Logs werden unverändert gespeichert und können sensible Betriebsdetails

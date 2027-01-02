@@ -9,7 +9,7 @@ Host-Log-Mounts benötigt.
 
 ## Installation
 
-Voraussetzungen: Docker Engine, Docker Compose v2.30 oder neuer, ein öffentlich
+Voraussetzungen: Docker Engine, Docker Compose v2.24 oder neuer, ein öffentlich
 verfügbares versioniertes GHCR-Image sowie eingehend freigegebene Ports nur für
 die benötigten Clients. Das Dashboard fragt Targets und optional LPCache über
 ausgehende HTTP(S)-GET-Anfragen ab.
@@ -32,10 +32,13 @@ ausgehende HTTP(S)-GET-Anfragen ab.
    ```
 
    Trage die Zugangsdaten anschließend ausschließlich über den geschützten
-   lokalen Secret-Workflow ein. Compose liest die Datei beim
-   Containerstart im Raw-Format ein; Tokenzeichen wie `$` werden nicht
-   interpretiert. Sie wird weder in das Image kopiert noch Teil des Build-
-   Kontexts. Beispiel mit einem ausschließlich synthetischen Platzhalter:
+   lokalen Secret-Workflow ein. Sie wird weder in das Image kopiert noch Teil
+   des Build-Kontexts. Die Werte müssen einfache `KEY=WERT`-Zeilen ohne `$`,
+   Anführungszeichen und Backticks sein: Compose wendet auf env_file-Werte die
+   Dotenv-Interpolation an. Enthält ein Token ein `$`, wird der Wert
+   verstümmelt und die Authentifizierung schlägt fehl (erkennbar an 401/403
+   der Target-API). Beispiel mit einem ausschließlich synthetischen
+   Platzhalter:
 
    ```dotenv
    LLD_TARGET_NODE_API_KEY=<hier-lokal-den-token-eintragen>
