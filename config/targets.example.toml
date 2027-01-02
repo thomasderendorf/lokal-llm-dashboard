@@ -8,6 +8,15 @@ hostname = "llm-windows-01.example.invalid"
 aliases = ["llm-windows-01"]
 enabled = true
 os = "windows"
+url = "http://llm-windows-01.example.invalid:9931"
+health_path = "/health"
+# Optional: environment variable name containing a Bearer token; never put a token here.
+# api_key_env = "LLD_TARGET_WINDOWS_API_KEY"
+
+[[targets.models]]
+id = "qwen4"
+name = "Qwen4"
+route_model = "Qwen4"
 
 [[targets]]
 id = "llm-linux-01"
@@ -16,3 +25,9 @@ hostname = "llm-linux-01.example.invalid"
 aliases = ["llm-linux-01"]
 enabled = true
 os = "linux"
+url = "http://llm-linux-01.example.invalid:9931"
+
+[[targets.models]]
+id = "qwen4"
+name = "Qwen4"
+route_model = "Qwen4"

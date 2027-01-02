@@ -1,10 +1,9 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 from dashboard.agent import DiskSpool, encode_syslog
-from dashboard.metrics_agent import SlotNormalizer, push_json
+from dashboard.metrics_agent import SlotNormalizer
 from dashboard.syslog import parse_syslog
 
 
@@ -53,26 +52,6 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(updated[1]["state"], "generating")
         self.assertEqual(updated[1]["prompt_tokens_per_second"], 10.0)
         self.assertEqual(updated[1]["generation_tokens_per_second"], 5.0)
-
-    def test_metrics_push_requires_https_except_for_loopback(self):
-        with self.assertRaises(ValueError):
-            push_json("http://dashboard.example.invalid/metrics", {}, "secret", 1)
-        response = MagicMock()
-        response.status = 202
-        response.__enter__.return_value = response
-        with patch("dashboard.metrics_agent.urlopen", return_value=response) as opener:
-            push_json("http://127.0.0.1/metrics", {}, "secret", 1)
-        self.assertNotIn("context", opener.call_args.kwargs)
-        response = MagicMock()
-        response.status = 202
-        response.__enter__.return_value = response
-        with patch("dashboard.metrics_agent.urlopen", return_value=response) as opener:
-            push_json("https://dashboard.example.invalid/api/v1/metrics",
-                      {"schema_version": 1}, "secret", 2)
-        request = opener.call_args.args[0]
-        self.assertEqual(request.get_header("Authorization"), "Bearer secret")
-        self.assertTrue(opener.call_args.kwargs["context"].check_hostname)
-
 
 if __name__ == "__main__":
     unittest.main()

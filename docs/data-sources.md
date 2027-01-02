@@ -1,59 +1,55 @@
-# Datenquellen und Sender
+# Datenquellen
 
 ## Syslog
 
-Syslog ueber TCP ist der Transport fuer originale Logzeilen.
-Standardmaessig bindet der Entwicklungs-Empfaenger nur an Loopback. Fuer
-Produktivbetrieb sind TLS gemaess RFC 5425, Senderauthentisierung und eine
-gezielte Firewall-Freigabe erforderlich.
+Syslog über TCP oder TLS ist der Transport für originale Logzeilen.
+Standardmäßig bindet der Entwicklungs-Empfänger nur an Loopback. Für entfernte
+Sender sind TLS, vertrauenswürdige Client-Zertifikate und eine gezielte
+Firewall-Freigabe vorgesehen. Der bestehende Agent kann lokale Prozessausgaben
+per Syslog weiterleiten.
 
-### Windows
+## Modelltelemetrie
 
-`scripts/windows/start-server-windows.bat` ist eine einzelne Startdatei mit
-eingebettetem PowerShell-Sender. `start-server-windows.bat --configure` fragt
-die PC-spezifischen Werte im Dialog ab und speichert sie lokal unter
-`%LOCALAPPDATA%\lokal-llm-dashboard` (nicht in Git). Bei erneutem Aufruf
-uebernimmt ein einfacher Enter die bisher gesetzten Werte. Das Push-Token wird
-DPAPI-geschuetzt fuer dasselbe Windows-Konto abgelegt; der SHA-256-Fingerabdruck
-des Dashboard-Zertifikats wird beim Konfigurieren per TLS-Handshake dynamisch
-ermittelt und lokal gemerkt.
+Der Dashboard-Scheduler fragt `/slots?model=<route_model>` und
+`/metrics?model=<route_model>` seriell für jede konfigurierte Modellroute ab.
+Die Query wird URL-kodiert; Host, Basis-URL und Endpunktpfade bleiben fest.
+Das Standardintervall beträgt 15 Sekunden, der Timeout je Anfrage 5 Sekunden.
+Ein `[[targets]]` beschreibt einen Syslog-Host; mindestens ein
+`[[targets.models]]` darunter enthält `id`, `name` und `route_model`.
+Optionale `health_path` und `api_key_env` gelten hostweit.
 
-Der Sender liest die llama.cpp-Logdatei und fragt den lokalen `/slots`- und
-`/metrics`-Endpunkt ab. Er sendet authentisierte Log-Batches und Metrik-
-Snapshots ueber HTTPS. Windows PowerShell ist Bestandteil von Windows 11;
-zusaetzliche Python-Pakete werden nicht benoetigt.
+### Bestätigtes llama.cpp-Schema
 
-Die Startdatei beendet standardmaessig vor dem Start einen bereits laufenden
-`llama-server` (in der Konfiguration abschaltbar) und startet den Router mit
-den konfigurierten lokalen Pfaden und Startoptionen. Der Hintergrund-Sender
-selbst greift nicht in laufende Prozesse ein. Die BAT muss vor Nutzung mit der
-vorhandenen Aufgabenplanung praktisch geprueft werden.
+Für llama.cpp Build **b13865** beschreibt die
+[Builddokumentation für den Server](https://github.com/ggml-org/llama.cpp/blob/b13865/tools/server/README.md)
+`GET /slots` als JSON-Array. Ein Slot kann unter anderem `id`,
+`is_processing`, `n_ctx`, `n_prompt_tokens`,
+`n_prompt_tokens_processed`, `n_prompt_tokens_cache`, `n_decoded` und
+`next_token[].n_decoded` liefern. Der Normalizer bildet diese Felder auf
+Slot-ID, Zustand, Kontext-, Prompt-, Cache- und generierte Tokenwerte ab.
 
-### Linux
+Diese API liefert keine belegte KV-Cache-Speicherbelegung in Bytes und keine
+Buildversion im Slotobjekt. `n_prompt_tokens_cache`
+ist ein Tokenzähler und kein Speichermaß. Obwohl b13865 Cache-Startoptionen
+wie `--cache-disk` unterstützt, lässt sich daraus keine Laufzeitbelegung oder
+Cache-Nutzung ableiten. Das Dashboard weist diese Werte daher nicht aus.
+Versionen werden nicht aus Startargumenten oder Speicherwerten geraten.
 
-Die llama-server-Instanzen laufen im LXC als systemd-Units. Zu pruefen ist,
-ob journald direkt an den Syslog-Empfaenger weiterleitet oder ob ein lokaler
-Forwarder benoetigt wird. Es wird keine zentrale SSH-Abfrage verwendet.
+Aus der `/metrics`-Antwort wird ausschließlich
+`llamacpp:prompt_cache_disk_bytes` als hostweite Größe des Disk-Cache-
+Verzeichnisses verarbeitet, wenn die Antwort die Familie als `gauge` deklariert
+und genau einen unlabeled, endlichen, nichtnegativen Wert enthält. Wert,
+Prüfzeitpunkt und Quellenstatus werden getrennt vom Modell-Snapshot gespeichert.
+Fehlende oder ungültige Familien sowie Abruffehler gelten als nicht verfügbar.
+Die Größe kann Dateien mehrerer Modelle umfassen und wird niemals einem Modell
+zugeordnet oder auf Modellkarten angezeigt. Ein Wert von null ist ein echter
+Messwert, aber kein Beleg, dass Disk-Cache-Nutzung aktiviert ist. `--cache-disk`
+erfordert `--cache-ram`; aus einem Startpreset ohne sichtbares
+`--cache-ram` lässt sich die tatsächliche Aktivierung nicht ableiten.
 
-## Slot-Telemetrie
+Andere Metrikfamilien werden nicht gespeichert oder angezeigt, solange HELP,
+TYPE und Quellsemantik nicht autoritativ verifiziert sind.
 
-llama.cpp bietet eine Slots-Schnittstelle; je nach Build/Startoption muss sie
-mit `--slots` aktiviert sein. Der lokale `metrics_agent` fragt den eigenen
-Server ab und pusht alle zwei Sekunden eine validierte Momentaufnahme per
-HTTPS an die Dashboard-API. Der Dashboard-Server fragt keine LLM-Schnittstelle
-direkt ab. Der Agent normalisiert Slot-Status, Kontext, Prompt-/Cache-Zaehler
-und die in `next_token[].n_decoded` enthaltenen Ausgabezaehler. Durchsatz
-wird aus aufeinanderfolgenden Momentaufnahmen berechnet, soweit die
-llama.cpp-Antwort die benoetigten Zaehler enthaelt.
-
-Fuer Router-Builds muss der Modellname als Query-Parameter an `/slots` und
-`/metrics` uebergeben werden. Live-Prefill-Fortschritt und Abschlussraten
-koennen zusaetzlich aus den jeweiligen llama.cpp-Logmeldungen gewonnen werden,
-wenn der Build die Slot-Zaehler nicht waehrend der Verarbeitung aktualisiert.
-
-## Geraeteerkennung
-
-Ein Host muss zuerst in der privaten Zielkonfiguration zugelassen sein.
-Danach koennen eingehende Logmeldungen Modellname, Dienst und Instanzstatus
-ergaenzen. Eine Syslog-Meldung allein darf keine beliebigen neuen Zielhosts
-automatisch freischalten.
+LPCache-Statistiken stammen separat aus `GET /dashboard/api/stats`; sie sind
+keine llama-server-Kennzahlen und werden nicht ohne Modellzuordnung auf
+Targets verteilt.

@@ -31,7 +31,6 @@ class ApiTests(unittest.TestCase):
             dashboard.settings,
             database=root / "dashboard.sqlite3",
             targets=targets_file,
-            push_token="test-token",
             allowed_ipv4_cidrs=(ipaddress.ip_network("127.0.0.1/32"),),
         )
         self.settings_patch = patch.object(dashboard, "settings", self.settings)
@@ -60,64 +59,60 @@ class ApiTests(unittest.TestCase):
         connection.close()
         return result
 
-    def test_authenticated_metric_push_and_target_view(self):
-        payload = json.dumps({
-            "schema_version": 1,
-            "target": "llm-windows-01",
-            "instances": [{"model": "demo-model", "state": "busy"}],
+    def test_push_routes_are_absent(self):
+        for path in ("/api/v1/metrics", "/api/v1/logs"):
+            with self.subTest(path=path):
+                status, _ = self.request("POST", path, "{}")
+                self.assertEqual(status, 501)
+
+    def test_config_api_exposes_ui_and_pull_intervals(self):
+        configured = replace(self.settings, pull_interval=20, ui_refresh_interval=4)
+        with patch.object(dashboard, "settings", configured):
+            status, body = self.request("GET", "/api/v1/config")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {
+            "pull_interval": 20, "ui_refresh_interval": 4,
         })
-        status, _ = self.request(
-            "POST", "/api/v1/metrics", payload,
-            {"Authorization": "Bearer wrong", "Content-Type": "application/json"},
-        )
-        self.assertEqual(status, 401)
-        status, _ = self.request(
-            "POST", "/api/v1/metrics", payload,
-            {"Authorization": "Bearer test-token", "Content-Type": "application/json"},
-        )
-        self.assertEqual(status, 202)
+
+    def test_target_without_pull_endpoint_is_marked_unconfigured(self):
         status, body = self.request("GET", "/api/v1/targets")
         self.assertEqual(status, 200)
-        self.assertIn(b"demo-model", body)
+        self.assertFalse(json.loads(body)[0]["status"]["configured"])
 
-    def test_authenticated_log_batch_ingest(self):
-        payload = json.dumps({
-            "schema_version": 1,
-            "target": "llm-windows-01",
-            "events": [{
-                "app_name": "llama-server-demo-model",
-                "severity": 6,
-                "message": "slot print_timing: prompt processing, n_tokens = 512, progress = 0.06",
-                "event_time": "2026-12-29T12:26:58Z",
-            }],
-        })
-        status, _ = self.request(
-            "POST", "/api/v1/logs", payload,
-            {"Authorization": "Bearer wrong", "Content-Type": "application/json"},
+    def test_target_exposes_disk_cache_only_as_host_scoped_metric(self):
+        self.settings.targets.write_text(
+            '[[targets]]\nid="llm-windows-01"\nname="Windows LLM Server"\n'
+            'hostname="llm-windows-01.example.invalid"\nurl="http://llama"\n'
+            '[[targets.models]]\nid="model-a"\nname="Model A"\nroute_model="model-a"\n',
+            encoding="utf-8",
         )
-        self.assertEqual(status, 401)
-        status, body = self.request(
-            "POST", "/api/v1/logs", payload,
-            {"Authorization": "Bearer test-token", "Content-Type": "application/json"},
+        self.store.record_host_disk_cache_bytes("llm-windows-01", 4096)
+        status, body = self.request("GET", "/api/v1/targets")
+        self.assertEqual(status, 200)
+        target = json.loads(body)[0]
+        self.assertEqual(
+            target["host_metrics"]["prompt_cache_disk_bytes"], 4096.0
         )
-        self.assertEqual(status, 202)
-        self.assertIn(b'"count":1', body)
-        logs = self.store.recent_logs(limit=1)
-        self.assertEqual(logs[0]["hostname"], "llm-windows-01.example.invalid")
-        self.assertEqual(logs[0]["app_name"], "llama-server-demo-model")
-        self.assertIn("progress = 0.06", logs[0]["message"])
+        self.assertEqual(target["host_metrics"]["status"], "available")
+        self.assertTrue(target["host_metrics"]["observed_at"])
+        self.assertEqual(len(target["models"]), 1)
+        self.assertNotIn("host_metrics", target["models"][0])
 
-    def test_log_batch_rejects_unknown_target(self):
-        payload = json.dumps({
-            "schema_version": 1,
-            "target": "unknown",
-            "events": [{"app_name": "llama-server", "message": "test"}],
-        })
-        status, _ = self.request(
-            "POST", "/api/v1/logs", payload,
-            {"Authorization": "Bearer test-token", "Content-Type": "application/json"},
+    def test_invalid_pull_url_is_unconfigured_and_never_returned(self):
+        self.settings.targets.write_text(
+            '[[targets]]\nid="target"\nname="Target"\n'
+            'hostname="target.example.invalid"\n'
+            'url="https://private-user:private-password@llm.example.invalid"\n',
+            encoding="utf-8",
         )
-        self.assertEqual(status, 403)
+        status, body = self.request("GET", "/api/v1/targets")
+        self.assertEqual(status, 200)
+        target = json.loads(body)[0]
+        self.assertFalse(target["status"]["configured"])
+        self.assertTrue(target["status"]["configuration_error"])
+        self.assertNotIn("url", target)
+        self.assertNotIn(b"private-user", body)
+        self.assertNotIn(b"private-password", body)
 
     def test_https_listener_requires_certificate_and_key_together(self):
         configured = replace(self.settings, https_cert=Path("certificate.pem"))
@@ -331,13 +326,13 @@ class ApiTests(unittest.TestCase):
         self.assertIn("nicht konfiguriert", json.loads(body)["detail"])
 
     def test_production_mode_ignores_live_source_parameter(self):
-        self.store.add_metrics("llm-windows-01", {"target": "llm-windows-01", "instances": []})
+        self.store.add_metrics("llm-windows-01/qwen4", {"target_id": "llm-windows-01", "model_id": "qwen4", "instances": []})
         with patch.object(dashboard, "settings", self.settings), patch(
             "dashboard.app.urlopen"
         ) as open_url:
             status, body = self.request("GET", "/api/v1/targets?source=live")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)[0]["metrics"]["target"], "llm-windows-01")
+        self.assertEqual(json.loads(body)[0]["models"], [])
         open_url.assert_not_called()
 
     def test_disallowed_ipv4_source_is_rejected(self):
@@ -349,20 +344,6 @@ class ApiTests(unittest.TestCase):
             status, body = self.request("GET", "/")
         self.assertEqual(status, 403)
         self.assertIn("Quell-IP", body.decode())
-
-    def test_local_metrics_push_bypasses_cidr_but_requires_token(self):
-        restricted = replace(
-            self.settings,
-            allowed_ipv4_cidrs=(ipaddress.ip_network("192.0.2.0/24"),),
-        )
-        with patch.object(dashboard, "settings", restricted):
-            status, _ = self.request(
-                "POST",
-                "/api/v1/metrics",
-                json.dumps({"schema_version": 1, "target": "llm-windows-01", "instances": []}),
-                {"Authorization": "Bearer wrong", "Content-Type": "application/json"},
-            )
-        self.assertEqual(status, 401)
 
     def test_ipv4_cidr_parser_rejects_ipv6_and_host_bits(self):
         with self.assertRaises(ValueError):
