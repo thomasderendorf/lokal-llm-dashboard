@@ -50,6 +50,14 @@
       </div>
 
       <section aria-label="LLM-Modelle">
+        <h2 class="section-title">Hostweite llama.cpp-Metriken</h2>
+        <div id="host-metrics" class="models-grid"></div>
+        <p id="no-host-metrics" class="empty">
+          Keine verifizierte hostweite Disk-Cache-Metrik verfügbar.
+        </p>
+      </section>
+
+      <section aria-label="LLM-Modelle">
         <div id="models" class="models-grid"></div>
         <p id="no-models" class="empty" hidden>Warte auf Slot-Telemetrie.</p>
       </section>
@@ -103,7 +111,9 @@
               title="Natives LPCache-Dashboard" loading="lazy" hidden></iframe>
     </section>
   </main>
-  <footer>Push-Dashboard · keine zentrale Abfrage der LLM-Server</footer>
+  <footer>Syslog für Logs · zentrale Pull-Erfassung der Modellmetriken</footer>
+  <script src="/static/model-identity.js" defer></script>
+  <script src="/static/host-metrics.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>
 </html>

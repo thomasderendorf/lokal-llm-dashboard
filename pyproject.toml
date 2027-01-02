@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lokal-llm-dashboard"
 version = "0.1.0"
-description = "Lokales Push-basiertes Dashboard fuer llama.cpp"
+description = "Lokales Syslog- und Pull-basiertes Dashboard fuer llama.cpp"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
@@ -13,7 +13,6 @@ dependencies = []
 [project.scripts]
 lokal-llm-dashboard = "dashboard.app:run"
 lld-syslog-agent = "dashboard.agent:main"
-lld-metrics-agent = "dashboard.metrics_agent:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

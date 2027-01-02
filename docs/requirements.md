@@ -2,34 +2,27 @@
 
 ## Ziel
 
-Ein eigenstaendiges, lokal betriebenes Dashboard fuer llama.cpp-Instanzen.
-Das Projekt soll spaeter ohne private Standortdaten veroeffentlicht werden
-koennen.
+Eigenständiges, lokal betriebenes Dashboard für llama.cpp-Instanzen ohne
+standortspezifische Daten im Repository.
 
-## Erste Ziele
+## Funktion
 
-- Zunaechst ein Windows- und ein Linux-basierter llama.cpp-Server.
-- Die echten Hostnamen, Adressen und Ziel-IDs stehen ausschliesslich in der
-  lokalen, ignorierten Konfiguration.
-- Weitere Server werden erst nach expliziter Aufnahme konfiguriert.
+- Zielsysteme senden Logzeilen per Syslog; Originaltext und Zeitstempel bleiben
+  erhalten.
+- Das Dashboard erfasst Modelltelemetrie zentral per Pull von konfigurierten
+  llama-server-Endpunkten. Ein Browser ist dafür nicht erforderlich.
+- Targets haben eindeutige IDs; gleichnamige Modelle auf unterschiedlichen
+  Targets bleiben getrennt zugeordnet.
+- Pullintervall ist standardmäßig 15 Sekunden und extern konfigurierbar.
+- Erreichbarkeit und Datenalter werden angezeigt. OFFLINE folgt nach zwei
+  aufeinanderfolgenden Abruffehlern; ein erfolgreicher Kontakt setzt zurück.
+- Fehlende oder nicht belegte Backend-Metriken bleiben unbekannt.
+- Ein Ausfall einer Datenquelle beeinträchtigt andere Targets und das Dashboard
+  nicht.
 
-## Funktionale Anforderungen
+## Datenschutz und Abgrenzung
 
-- Zielsysteme senden Logzeilen aktiv an das Dashboard.
-- Originale Logzeile und Zeitstempel bleiben sichtbar.
-- Linux- und Windows-Ausgaben sollen einheitlich darstellbar sein.
-- llama.cpp-Slots und deren Status sollen als Live-Telemetrie erscheinen.
-- Instanzen/Modelle sollen anhand eingehender Logs bzw. Meldungen erkannt
-  werden; Ziele selbst werden explizit konfiguriert.
-- Dashboard zeigt Verbindungs-/Datenalter pro Ziel und erlaubt Filter nach
-  Ziel, Modell, Schweregrad und Zeitraum.
-- Der Push-Metrik-Endpunkt muss authentisiert sein.
-
-## Nicht-Ziele fuer den ersten Stand
-
-- Kein zentrales SSH-/WinRM-Auslesen von Zielsystemen.
 - Keine zentrale Erfassung von Chat-API-Anfragen oder Modellantworten.
-- Syslog wird als Rohtext bewahrt; vor Aktivierung muss geprueft werden, dass
-  die llama.cpp-Logstufe keine Chat-Inhalte protokolliert.
-- Keine automatische Aufnahme beliebiger unbekannter LAN-Systeme.
-- Kein Eingriff in die laufenden LLM-Server waehrend der lokalen Entwicklung.
+- Syslog bleibt Rohtext; die Ziel-Logstufe muss frei von Chat-Inhalten sein.
+- Unbekannte LAN-Systeme werden nicht automatisch aufgenommen.
+- Keine Änderungen an laufenden Zielsystemen im Rahmen lokaler Entwicklung.

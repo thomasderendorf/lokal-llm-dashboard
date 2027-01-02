@@ -1,0 +1,25 @@
+# Änderungen
+
+## Unveröffentlicht
+
+- Metrik-Erfassung auf zentralen Pull umgestellt; Targets konfigurieren ihre
+  llama-server-Endpunkte und Pull-Abstände.
+- Push-API, Push-Token-Konfiguration, Metrik-Push-Agent und Windows-HTTPS-
+  Logsender entfernt. Logs werden ausschließlich per Syslog erfasst.
+- **Breaking Change / Migration:** Bestehende Installationen müssen ihre
+  Targets mit Host-Pull-URL und mindestens einer verschachtelten Modell-ID,
+  Anzeigename und `route_model` konfigurieren. Das zuvor nur im Teilstand
+  vorhandene flache Pull-Target-Schema wird nicht unterstützt. `LLD_PUSH_TOKEN` und
+  der Windows-HTTPS-Logsender entfallen; Windows-Logs müssen per Syslog
+  zugestellt werden. Nicht mehr benötigte Push-Token können aus dem
+  Installationsbetrieb entfernt werden.
+- Modellkarten zeigen den Offline-/Datenalter-Status. Nicht durch
+  `GET /slots` gelieferte Cache-Speicher- oder Versionswerte werden nicht
+  dargestellt.
+- Modell-Pull fragt `/slots` und `/metrics` je fest konfigurierter Route seriell
+  ab. Nicht verifizierte Metrikfamilien bleiben ausgeblendet; rohe Serien werden
+  nicht gespeichert oder Modellkarten zugeordnet.
+- Die dokumentierte llama.cpp-Gauge `llamacpp:prompt_cache_disk_bytes` wird bei
+  gültiger HELP/TYPE- und Sample-Struktur ausschließlich als hostweite Größe des
+  Disk-Cache-Verzeichnisses gespeichert und angezeigt. Fehlende oder ungültige
+  Werte sind nicht verfügbar; die Anzeige behauptet keine Cache-Aktivierung.

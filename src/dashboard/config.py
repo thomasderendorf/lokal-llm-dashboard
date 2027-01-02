@@ -28,7 +28,6 @@ class Settings:
     syslog_port: int = 5514
     database: Path = Path("data/dashboard.sqlite3")
     targets: Path = Path("config/targets.toml")
-    push_token: str | None = None
     https_host: str | None = None
     https_port: int = 8443
     https_cert: Path | None = None
@@ -37,6 +36,8 @@ class Settings:
     dev_live_url: str | None = None
     lpcache_url: str | None = None
     dev_lpcache_url: str | None = None
+    pull_interval: int = 15
+    ui_refresh_interval: int = 2
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -50,7 +51,6 @@ class Settings:
             syslog_port=int(os.getenv("LLD_SYSLOG_PORT", "5514")),
             database=Path(os.getenv("LLD_DATABASE", "data/dashboard.sqlite3")),
             targets=Path(os.getenv("LLD_TARGETS", "config/targets.toml")),
-            push_token=os.getenv("LLD_PUSH_TOKEN"),
             https_host=os.getenv("LLD_HTTPS_HOST"),
             https_port=int(os.getenv("LLD_HTTPS_PORT", "8443")),
             https_cert=Path(os.environ["LLD_HTTPS_CERT"]) if os.getenv("LLD_HTTPS_CERT") else None,
@@ -59,6 +59,8 @@ class Settings:
             dev_live_url=os.getenv("LLD_DEV_LIVE_URL"),
             lpcache_url=os.getenv("LLD_LPCACHE_URL"),
             dev_lpcache_url=os.getenv("LLD_DEV_LPCACHE_URL"),
+            pull_interval=max(1, int(os.getenv("LLD_PULL_INTERVAL", "15"))),
+            ui_refresh_interval=max(1, int(os.getenv("LLD_UI_REFRESH_INTERVAL", "2"))),
         )
 
 

@@ -79,6 +79,10 @@ main { display: grid; gap: 16px; }
 .dot-sq.pending { background: var(--border); }
 .legend-tip { color: #93c5fd; font: .72rem ui-monospace, monospace; }
 .models-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.host-metric-card { min-width: 0; }
+.host-metric-title { margin: 0 0 8px; color: #fff; font-size: .9rem; overflow-wrap: anywhere; }
+.host-metric-label, .host-metric-time { color: var(--muted); font-size: .72rem; }
+.host-metric-value { display: block; margin: 10px 0; color: var(--green); font: 1.25rem ui-monospace, monospace; }
 .model-card { min-width: 0; cursor: pointer; transition: border-color .18s ease, box-shadow .18s ease; }
 .model-card:hover { border-color: #334155; }
 .model-card:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
@@ -89,6 +93,11 @@ main { display: grid; gap: 16px; }
 .status-badge { flex: 0 0 auto; padding: 3px 7px; border: 1px solid #334155; border-radius: 5px; background: var(--border); color: var(--muted); font: 700 .65rem ui-monospace, monospace; }
 .status-badge.PREFILL { border-color: #3b82f666; background: #3b82f626; color: #93c5fd; }
 .status-badge.GENERATING { border-color: #a855f766; background: #a855f726; color: #d8b4fe; }
+.status-badge.OFFLINE { border-color: #ef4444aa; background: #ef444426; color: #f87171; }
+.status-badge.UNCONFIGURED { border-color: #64748b; background: #64748b26; color: #cbd5e1; }
+.model-card.target-offline { border-color: #7f1d1d; }
+.target-freshness { margin: -5px 0 10px; color: var(--dim); font: .66rem ui-monospace, monospace; }
+.target-freshness.offline { color: #f87171; }
 .model-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .mini-box { min-width: 0; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
 .mini-label { display: block; color: var(--dim); font-size: .62rem; text-transform: uppercase; }

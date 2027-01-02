@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import hmac
 import ipaddress
 import json
 import logging
@@ -11,20 +10,22 @@ from pathlib import Path
 import socketserver
 import ssl
 import threading
-import tomllib
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from dashboard.config import settings
+from dashboard.puller import (
+    OFFLINE_FAILURE_THRESHOLD,
+    MetricsScheduler,
+    load_target_config,
+    parse_pull_target,
+)
 from dashboard.storage import Store
 from dashboard.syslog import decode_octet_counted, parse_syslog
 
 logger = logging.getLogger("lokal-llm-dashboard")
 store = Store(settings.database)
-MAX_METRIC_BODY = 256 * 1024
-MAX_LOG_BATCH = 200
-MAX_LOG_BODY = 512 * 1024
 MAX_SYSLOG_FRAME = 1_048_576
 MAX_LIVE_API_RESPONSE = 2 * 1024 * 1024
 LIVE_API_PATHS = {"/api/v1/targets", "/api/v1/logs"}
@@ -33,11 +34,7 @@ WEB_DIR = Path(__file__).parent / "web"
 
 
 def configured_targets() -> list[dict]:
-    if not settings.targets.exists():
-        return []
-    with settings.targets.open("rb") as config_file:
-        config = tomllib.load(config_file)
-    return [item for item in config.get("targets", []) if item.get("enabled", True)]
+    return [item for item in load_target_config(settings.targets) if item.get("enabled", True)]
 
 
 def configured_syslog_hosts() -> set[str]:
@@ -215,15 +212,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         self.send_json(status, payload)
 
-    def client_is_allowed(self, *, local_metrics_push: bool = False) -> bool:
+    def client_is_allowed(self) -> bool:
         try:
             address = ipaddress.ip_address(self.client_address[0])
         except ValueError:
             return False
         if address.version != 4:
             return False
-        if local_metrics_push and address.is_loopback:
-            return True
         return any(address in network for network in settings.allowed_ipv4_cidrs)
 
     def do_GET(self) -> None:
@@ -233,6 +228,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/api/v1/dev-mode":
             self.send_json(200, {"enabled": settings.dev_mode})
+        elif parsed.path == "/api/v1/config":
+            self.send_json(200, {
+                "pull_interval": settings.pull_interval,
+                "ui_refresh_interval": settings.ui_refresh_interval,
+            })
         elif parsed.path == "/api/v1/lpcache/stats":
             query = parse_qs(parsed.query)
             if settings.dev_mode and query.get("source") != ["live"]:
@@ -285,10 +285,44 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.proxy_live_api(parsed.path, query)
                 return
             latest = {item["target"]: item for item in store.latest_metrics()}
-            self.send_json(200, [
-                {**target, "metrics": latest.get(target["id"])}
-                for target in configured_targets()
-            ])
+            states = store.target_states()
+            source_states = store.source_states()
+            host_metrics = store.host_metrics()
+            targets = []
+            for target in configured_targets():
+                pull_target = parse_pull_target(target)
+                entry = {
+                    key: target[key]
+                    for key in ("id", "name", "hostname", "aliases", "enabled", "os")
+                    if key in target
+                }
+                entry["models"] = []
+                entry["host_metrics"] = host_metrics.get(target["id"])
+                state = states.get(target["id"])
+                failures = state["consecutive_failures"] if state else 0
+                entry["status"] = {
+                    "configured": pull_target is not None,
+                    "configuration_error": bool(target.get("url"))
+                    and pull_target is None,
+                    "offline": pull_target is not None
+                    and failures >= OFFLINE_FAILURE_THRESHOLD,
+                    "consecutive_failures": failures,
+                    "last_contact": state["last_contact"] if state else None,
+                    "last_error": state["last_error"] if state else None,
+                }
+                if pull_target is not None:
+                    for model in pull_target.models:
+                        snapshot_id = f"{target['id']}/{model.id}"
+                        source_state = source_states.get(snapshot_id, {})
+                        entry["models"].append({
+                            "id": model.id,
+                            "name": model.name,
+                            "route_model": model.route_model,
+                            "snapshot": latest.get(snapshot_id),
+                            "sources": source_state,
+                        })
+                targets.append(entry)
+            self.send_json(200, targets)
         elif parsed.path == "/api/v1/logs":
             query = parse_qs(parsed.query)
             if settings.dev_mode and query.get("source") == ["live"]:
@@ -364,109 +398,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self) -> None:
-        route = urlparse(self.path).path
-        if route not in {"/api/v1/metrics", "/api/v1/logs"}:
-            self.send_json(404, {"detail": "Nicht gefunden"})
-            return
-        try:
-            is_loopback = ipaddress.ip_address(self.client_address[0]).is_loopback
-        except ValueError:
-            is_loopback = False
-        if not is_loopback and not isinstance(self.connection, ssl.SSLSocket):
-            self.send_json(426, {"detail": "Push aus dem LAN erfordert HTTPS"})
-            return
-        if not self.client_is_allowed(local_metrics_push=True):
-            self.send_json(403, {"detail": "Quell-IP ist nicht zugelassen"})
-            return
-        if not settings.push_token:
-            self.send_json(503, {"detail": "Push ist nicht konfiguriert"})
-            return
-        authorization = self.headers.get("Authorization", "")
-        if not hmac.compare_digest(authorization, f"Bearer {settings.push_token}"):
-            self.send_json(401, {"detail": "Ungueltiges Bearer-Token"})
-            return
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            self.send_json(400, {"detail": "Ungueltige Content-Length"})
-            return
-        max_body = MAX_LOG_BODY if route == "/api/v1/logs" else MAX_METRIC_BODY
-        if not 0 < length <= max_body:
-            self.send_json(413, {"detail": "Payloadgroesse ungueltig"})
-            return
-        try:
-            payload = json.loads(self.rfile.read(length))
-            if not isinstance(payload, dict) or payload.get("schema_version") != 1:
-                raise ValueError("Ungueltiges Schema")
-            target = payload["target"]
-            if not isinstance(target, str) or not target or len(target) > 128 or not all(
-                char.isalnum() or char in "_.-" for char in target
-            ):
-                raise ValueError("Ungueltige Ziel-ID")
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, KeyError):
-            self.send_json(422, {"detail": "Ungueltige Metrik-Payload"})
-            return
-        known_ids = {item.get("id") for item in configured_targets()}
-        if target not in known_ids:
-            self.send_json(403, {"detail": "Ziel ist nicht konfiguriert"})
-            return
-        if route == "/api/v1/metrics":
-            instances = payload.get("instances", [])
-            if not isinstance(instances, list) or len(instances) > 64 or not all(
-                isinstance(item, dict) for item in instances
-            ):
-                self.send_json(422, {"detail": "Ungueltige Metrik-Payload"})
-                return
-            row_id = store.add_metrics(target, payload)
-            self.send_json(202, {"accepted": True, "id": row_id})
-            return
-
-        events = payload.get("events")
-        if not isinstance(events, list) or not 0 < len(events) <= MAX_LOG_BATCH:
-            self.send_json(422, {"detail": "Ungueltiger Log-Batch"})
-            return
-        target_config = next(item for item in configured_targets() if item.get("id") == target)
-        hostname = str(target_config.get("hostname", target))
-        try:
-            for event in events:
-                if not isinstance(event, dict):
-                    raise ValueError("Log-Ereignis muss ein Objekt sein")
-                app_name = event.get("app_name")
-                message = event.get("message")
-                severity = event.get("severity", 6)
-                event_time = event.get("event_time")
-                if (
-                    not isinstance(app_name, str)
-                    or not app_name
-                    or len(app_name) > 48
-                    or not all(char.isalnum() or char in "_.-" for char in app_name)
-                    or not isinstance(message, str)
-                    or len(message.encode("utf-8")) > 256 * 1024
-                    or not isinstance(severity, int)
-                    or isinstance(severity, bool)
-                    or not 0 <= severity <= 7
-                    or (event_time is not None and (
-                        not isinstance(event_time, str) or len(event_time) > 64
-                    ))
-                ):
-                    raise ValueError("Ungueltiges Log-Ereignis")
-        except (UnicodeEncodeError, ValueError):
-            self.send_json(422, {"detail": "Ungueltige Log-Payload"})
-            return
-        for event in events:
-            message = event["message"]
-            store.add_log(
-                hostname,
-                event["app_name"],
-                event.get("severity", 6),
-                message,
-                message,
-                event.get("event_time"),
-            )
-        self.send_json(202, {"accepted": True, "count": len(events)})
-
-
 def make_https_server():
     if bool(settings.https_cert) != bool(settings.https_key):
         raise RuntimeError("LLD_HTTPS_CERT und LLD_HTTPS_KEY muessen gemeinsam gesetzt sein")
@@ -483,6 +414,12 @@ def make_https_server():
 def run() -> None:
     logging.basicConfig(level=os.getenv("LLD_LOG_LEVEL", "INFO"))
     store.initialize()
+    scheduler = MetricsScheduler(store)
+    scheduler.start()
+    logger.info(
+        "Pull-Metriker gestartet (Intervall %s s, Timeout %s s)",
+        scheduler.interval, scheduler.timeout,
+    )
     syslog_server = SyslogServer((settings.syslog_host, settings.syslog_port), SyslogHandler)
     syslog_thread = threading.Thread(target=syslog_server.serve_forever, daemon=True)
     syslog_thread.start()
@@ -504,6 +441,7 @@ def run() -> None:
     except KeyboardInterrupt:
         logger.info("Beende Dashboard")
     finally:
+        scheduler.stop()
         http_server.server_close()
         if https_server:
             https_server.shutdown()

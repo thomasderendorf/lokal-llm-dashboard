@@ -51,6 +51,28 @@ class Store:
                     payload TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS metrics_target_idx ON metrics(target, received_at DESC);
+                CREATE TABLE IF NOT EXISTS target_states (
+                    target TEXT PRIMARY KEY,
+                    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                    last_contact TEXT,
+                    last_error TEXT,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS source_states (
+                    target TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                    last_success TEXT,
+                    last_error TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(target, source)
+                );
+                CREATE TABLE IF NOT EXISTS host_metrics (
+                    target TEXT PRIMARY KEY,
+                    prompt_cache_disk_bytes REAL,
+                    observed_at TEXT NOT NULL,
+                    status TEXT NOT NULL
+                );
                 """
             )
             columns = {row["name"] for row in db.execute("PRAGMA table_info(logs)")}
@@ -137,3 +159,132 @@ class Store:
                 }
                 for row in rows
             ]
+
+    def target_states(self) -> dict[str, dict[str, Any]]:
+        with closing(self.connect()) as db, db:
+            rows = db.execute(
+                """SELECT target, consecutive_failures, last_contact, last_error, updated_at
+                   FROM target_states"""
+            ).fetchall()
+            return {
+                row["target"]: {
+                    "consecutive_failures": row["consecutive_failures"],
+                    "last_contact": row["last_contact"],
+                    "last_error": row["last_error"],
+                    "updated_at": row["updated_at"],
+                }
+                for row in rows
+            }
+
+    def record_target_contact(self, target: str, error: str | None) -> None:
+        """Successful reachability: reset failures, remember last contact.
+
+        ``error`` may carry a non-fatal note (for example a failing /slots
+        endpoint while /health still answers); ``None`` clears it.
+        """
+        now = utc_now()
+        with closing(self.connect()) as db, db:
+            db.execute(
+                """INSERT INTO target_states(target, consecutive_failures, last_contact, last_error, updated_at)
+                   VALUES (?, 0, ?, ?, ?)
+                   ON CONFLICT(target) DO UPDATE SET
+                     consecutive_failures = 0,
+                     last_contact = excluded.last_contact,
+                     last_error = excluded.last_error,
+                     updated_at = excluded.updated_at""",
+                (target, now, error, now),
+            )
+
+    def record_target_failure(self, target: str, error: str) -> None:
+        """One failed fetch: increment the consecutive-failure counter."""
+        now = utc_now()
+        with closing(self.connect()) as db, db:
+            db.execute(
+                """INSERT INTO target_states(target, consecutive_failures, last_contact, last_error, updated_at)
+                   VALUES (?, 1, NULL, ?, ?)
+                   ON CONFLICT(target) DO UPDATE SET
+                     consecutive_failures = consecutive_failures + 1,
+                     last_error = excluded.last_error,
+                     updated_at = excluded.updated_at""",
+                (target, error, now),
+            )
+
+    def record_host_contact(self, target: str, error: str | None) -> None:
+        self.record_target_contact(target, error)
+
+    def record_host_failure(self, target: str, error: str) -> None:
+        self.record_target_failure(target, error)
+
+    def source_states(self) -> dict[str, dict[str, dict[str, Any]]]:
+        with closing(self.connect()) as db, db:
+            rows = db.execute("SELECT * FROM source_states").fetchall()
+        result: dict[str, dict[str, dict[str, Any]]] = {}
+        for row in rows:
+            result.setdefault(row["target"], {})[row["source"]] = {
+                    "consecutive_failures": row["consecutive_failures"],
+                    "last_success": row["last_success"],
+                    "last_error": row["last_error"],
+                    "updated_at": row["updated_at"],
+                }
+        return result
+
+    def _record_source(self, target: str, source: str, error: str | None) -> None:
+        now = utc_now()
+        with closing(self.connect()) as db, db:
+            db.execute(
+                """INSERT INTO source_states(target, source, consecutive_failures, last_success, last_error, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(target, source) DO UPDATE SET
+                     consecutive_failures = CASE WHEN excluded.last_error IS NULL
+                       THEN 0 ELSE source_states.consecutive_failures + 1 END,
+                     last_success = CASE WHEN excluded.last_error IS NULL
+                       THEN excluded.last_success ELSE source_states.last_success END,
+                     last_error = excluded.last_error, updated_at = excluded.updated_at""",
+                (target, source, 0 if error is None else 1,
+                 now if error is None else None, error, now),
+            )
+
+    def record_source_contact(self, target: str, source: str, error: str | None) -> None:
+        self._record_source(target, source, error)
+
+    def record_source_failure(self, target: str, source: str, error: str) -> None:
+        self._record_source(target, source, error)
+
+    def record_source_unavailable(self, target: str, source: str, error: str) -> None:
+        self._record_source(target, source, error)
+
+    def record_host_disk_cache_bytes(
+        self, target: str, value: float | None, status: str = "available",
+    ) -> None:
+        if status not in {"available", "unavailable", "error"}:
+            raise ValueError("Invalid host metric status")
+        if value is None and status == "available":
+            status = "unavailable"
+        if value is not None and status != "available":
+            raise ValueError("A host metric value requires available status")
+        with closing(self.connect()) as db, db:
+            db.execute(
+                """INSERT INTO host_metrics(
+                     target, prompt_cache_disk_bytes, observed_at, status
+                   ) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(target) DO UPDATE SET
+                     prompt_cache_disk_bytes = excluded.prompt_cache_disk_bytes,
+                     observed_at = excluded.observed_at,
+                     status = excluded.status""",
+                (target, value, utc_now(), status),
+            )
+
+    def host_metrics(self) -> dict[str, dict[str, Any]]:
+        with closing(self.connect()) as db, db:
+            rows = db.execute(
+                """SELECT target, prompt_cache_disk_bytes, observed_at, status
+                   FROM host_metrics"""
+            ).fetchall()
+            return {
+                row["target"]: {
+                    "prompt_cache_disk_bytes": row["prompt_cache_disk_bytes"],
+                    "observed_at": row["observed_at"],
+                    "status": row["status"],
+                }
+                for row in rows
+            }

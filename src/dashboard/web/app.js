@@ -1,4 +1,6 @@
 const modelsEl = document.querySelector("#models");
+const hostMetricsEl = document.querySelector("#host-metrics");
+const noHostMetricsEl = document.querySelector("#no-host-metrics");
 const lpcacheModelsEl = document.querySelector("#lpcache-models");
 const errorsEl = document.querySelector("#errors");
 const logsEl = document.querySelector("#logs");
@@ -10,7 +12,9 @@ const devDataModeEl = document.querySelector("#dev-data-mode");
 const lpcacheOriginalLinkEl = document.querySelector("#lpcache-original-link");
 const lpcacheNativeFrameEl = document.querySelector("#lpcache-native-frame");
 const lpcacheNativeUnavailableEl = document.querySelector("#lpcache-native-unavailable");
-let selectedModel = "";
+const { modelKey, matchesModelLog } = window.LldModelIdentity;
+const { view: hostMetricView } = window.LldHostMetrics;
+let selectedModelKey = "";
 let devModeEnabled = false;
 let dataMode = "live";
 let knownModels = [];
@@ -35,6 +39,36 @@ function rate(value) {
   return Number.isFinite(Number(value)) && Number(value) > 0
     ? `${Number(value).toFixed(1)} t/s`
     : "—";
+}
+
+function renderHostMetrics(targets) {
+  hostMetricsEl.replaceChildren();
+  let available = 0;
+  for (const target of targets) {
+    if (!target.host_metrics) continue;
+    const metric = hostMetricView(target);
+    const card = document.createElement("article");
+    card.className = "card host-metric-card";
+    const heading = document.createElement("h3");
+    heading.className = "host-metric-title";
+    heading.textContent = metric.title;
+    const label = document.createElement("p");
+    label.className = "host-metric-label";
+    label.textContent = metric.label;
+    const value = document.createElement("strong");
+    value.className = "host-metric-value";
+    value.textContent = metric.value;
+    const timestamp = document.createElement("time");
+    timestamp.className = "host-metric-time";
+    timestamp.dateTime = metric.observedAt;
+    timestamp.textContent = metric.observedAt
+      ? `Quelle geprüft: ${formatTime(metric.observedAt)}`
+      : "Quelle nicht verfügbar";
+    card.append(heading, label, value, timestamp);
+    hostMetricsEl.append(card);
+    available += metric.available ? 1 : 0;
+  }
+  noHostMetricsEl.hidden = available > 0;
 }
 
 function formatEta(seconds) {
@@ -140,16 +174,24 @@ function modelLogSource(model) {
   return `llama-server-${model}`;
 }
 
-function sourceModel(appName) {
-  const model = knownModels.find(item => item.logSource === appName);
-  return model?.model ?? appName ?? "Unbekannte Quelle";
+function sourceModel(appName, hostname) {
+  const model = knownModels.find(item =>
+    item.logSource === appName
+    && item.targetHosts.includes(String(hostname ?? "").toLowerCase()),
+  );
+  return model ? `${model.target.name} · ${model.model}` : appName ?? "Unbekannte Quelle";
 }
 
-function setModelFilter(model) {
-  selectedModel = selectedModel === model ? "" : model;
-  modelFilterEl.value = selectedModel;
-  filterStatusEl.textContent = selectedModel
-    ? `Filter: ${knownModels.find(item => item.model === selectedModel)?.model ?? selectedModel}`
+function selectedModelLabel() {
+  const selected = knownModels.find(item => item.modelKey === selectedModelKey);
+  return selected ? `${selected.model} · ${selected.target.name}` : selectedModelKey;
+}
+
+function setModelFilter(key) {
+  selectedModelKey = selectedModelKey === key ? "" : key;
+  modelFilterEl.value = selectedModelKey;
+  filterStatusEl.textContent = selectedModelKey
+    ? `Filter: ${selectedModelLabel()}`
     : "Filter: Alle Modelle";
   renderModels(currentTargets);
   refreshLogs();
@@ -163,8 +205,8 @@ function renderErrors(logs) {
   if (!logs.length) {
     const empty = document.createElement("p");
     empty.className = "empty log-empty";
-    empty.textContent = selectedModel
-      ? `Keine Fehler oder Warnungen für ${selectedModel}.`
+    empty.textContent = selectedModelKey
+      ? `Keine Fehler oder Warnungen für ${selectedModelLabel()}.`
       : "Keine Fehler oder Warnungen in den aktuellen Logs.";
     errorsEl.append(empty);
     return;
@@ -176,7 +218,7 @@ function renderErrors(logs) {
     time.textContent = `[${formatTime(item.event_time || item.received_at)}]`;
     const source = document.createElement("strong");
     source.className = "error-source";
-    source.textContent = `${sourceModel(item.app_name)}:`;
+    source.textContent = `${sourceModel(item.app_name, item.hostname)}:`;
     const message = document.createElement("span");
     message.className = "error-message";
     message.textContent = item.message;
@@ -203,9 +245,10 @@ function runSummaries(logs) {
   return [...runs.values()].find(run => run.prompt || run.output) ?? null;
 }
 
-function modelLogs(instance) {
-  const source = modelLogSource(instance.model || "llama.cpp");
-  return currentLogs.filter(item => item.app_name === source);
+function modelLogs(target, instance) {
+  return currentLogs.filter(item =>
+    matchesModelLog(target, instance.model, item),
+  );
 }
 
 function modelLpcacheRecords(stats, model) {
@@ -399,26 +442,38 @@ function renderLpcacheModels(stats) {
 
 function modelCard(target, instance) {
   const card = document.createElement("article");
-  card.className = `card model-card${selectedModel === instance.model ? " selected-filter" : ""}`;
+  const key = modelKey(target, instance.model);
+  const targetStatus = target.status;
+  const offline = targetStatus?.offline === true;
+  const unconfigured = targetStatus?.configured === false;
+  card.className = `card model-card${selectedModelKey === key ? " selected-filter" : ""}${offline ? " target-offline" : ""}`;
   card.tabIndex = 0;
   card.setAttribute("role", "button");
-  card.setAttribute("aria-pressed", String(selectedModel === instance.model));
+  card.setAttribute("aria-pressed", String(selectedModelKey === key));
   card.setAttribute("aria-label", `Live-Logs für ${instance.model} filtern`);
   card.title = "Klicken, um Live-Logs auf dieses Modell zu filtern";
-  card.addEventListener("click", () => setModelFilter(instance.model));
+  card.addEventListener("click", () => setModelFilter(key));
   card.addEventListener("keydown", event => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      setModelFilter(instance.model);
+      setModelFilter(key);
     }
   });
 
   const active = Boolean(instance.is_processing);
-  const state = safeText(instance.state ?? (active ? "busy" : "idle")).toUpperCase();
-  const context = Number(instance.context_tokens) || 0;
-  const processed = Number(instance.prompt_tokens_processed) || 0;
-  const generated = Number(instance.generated_tokens) || 0;
-  const logs = modelLogs(instance);
+  const state = offline
+    ? "OFFLINE"
+    : unconfigured
+      ? "UNCONFIGURED"
+      : safeText(instance.state ?? (
+        instance.is_processing === true
+          ? "busy"
+          : instance.is_processing === false ? "idle" : "unknown"
+      )).toUpperCase();
+  const context = Number(instance.context_tokens);
+  const processed = Number(instance.prompt_tokens_processed);
+  const generated = Number(instance.generated_tokens);
+  const logs = modelLogs(target, instance);
   const taskId = instance.task_id === null || instance.task_id === undefined
     ? null : String(instance.task_id);
   const activeProgress = logs.find(item => {
@@ -450,13 +505,15 @@ function modelCard(target, instance) {
     && logPromptRate > 0
     ? Math.max(0, logProcessedTokens * (1 - progressFraction) / progressFraction / logPromptRate)
     : null;
-  const used = Math.min(context, active
-    ? Number(instance.cached_tokens || 0) + processedNow + generated
-    : 0);
-  const percent = context ? Math.min(100, (used / context) * 100) : 0;
-  const cached = Math.min(used, Number(instance.cached_tokens) || 0);
-  const cachedPercent = context ? Math.min(100, (cached / context) * 100) : 0;
-  const processedPercent = context ? Math.min(100 - cachedPercent, Math.max(0, percent - cachedPercent)) : 0;
+  const hasContext = Number.isFinite(context) && context > 0;
+  const used = hasContext ? Math.min(context, active
+    ? Number(instance.cached_tokens || 0) + (Number.isFinite(processedNow) ? processedNow : 0)
+      + (Number.isFinite(generated) ? generated : 0)
+    : 0) : null;
+  const percent = hasContext ? Math.min(100, (used / context) * 100) : null;
+  const cached = hasContext ? Math.min(used, Number(instance.cached_tokens) || 0) : null;
+  const cachedPercent = hasContext ? Math.min(100, (cached / context) * 100) : 0;
+  const processedPercent = hasContext ? Math.min(100 - cachedPercent, Math.max(0, percent - cachedPercent)) : 0;
 
   const heading = document.createElement("div");
   heading.className = "model-heading";
@@ -470,16 +527,45 @@ function modelCard(target, instance) {
   titleGroup.append(title, meta);
   const badge = document.createElement("span");
   badge.className = `status-badge ${state}`;
-  badge.textContent = state;
+  badge.textContent = unconfigured ? "NICHT KONFIGURIERT" : state;
   heading.append(titleGroup, badge);
   card.append(heading);
+  if (targetStatus) {
+    const freshness = document.createElement("p");
+    freshness.className = `target-freshness${offline ? " offline" : ""}`;
+    const lastContact = targetStatus.last_contact;
+    freshness.textContent = unconfigured
+      ? `Pull-Endpunkt nicht konfiguriert · letzter Pull ${formatTime(target.metrics?.received_at)}`
+      : offline
+        ? `OFFLINE · letzter Kontakt ${formatTime(lastContact)}`
+      : targetStatus.last_error
+        ? `Slots veraltet · ${safeText(targetStatus.last_error)} · letzter Kontakt ${formatTime(lastContact)}`
+        : targetStatus.consecutive_failures > 0
+          ? `Daten veraltet · letzter Kontakt ${formatTime(lastContact)}`
+          : `Letzter Kontakt ${formatTime(lastContact)}`;
+    card.append(freshness);
+  }
+  const slotsState = instance.sources?.slots;
+  if (slotsState?.last_error) {
+    const sourceError = document.createElement("p");
+    sourceError.className = "target-freshness";
+    sourceError.textContent = `Slots: ${safeText(slotsState.last_error)}`;
+    card.append(sourceError);
+  }
+  const metricsState = instance.sources?.metrics;
+  if (metricsState?.last_error) {
+    const sourceError = document.createElement("p");
+    sourceError.className = "target-freshness";
+    sourceError.textContent = `Metriken: ${safeText(metricsState.last_error)}`;
+    card.append(sourceError);
+  }
 
   const metrics = document.createElement("div");
   metrics.className = "model-metrics";
   for (const [label, value, color] of [
     ["Prefill", rate(promptRate), "blue"],
     ["Ausgabe", rate(outputRate), "purple"],
-    ["KV-Cache", `${Math.round(percent)}%`, "green"],
+    ["Cache-Tokens", hasContext ? `${Math.round(percent)}%` : "—", "green"],
   ]) {
     const box = document.createElement("div");
     box.className = "mini-box";
@@ -501,7 +587,7 @@ function modelCard(target, instance) {
   const contextName = document.createElement("span");
   contextName.textContent = "KV-Kontext Belegung";
   const contextAmount = document.createElement("span");
-  contextAmount.textContent = `${number(used)} / ${number(context)} Tokens`;
+  contextAmount.textContent = hasContext ? `${number(used)} / ${number(context)} Tokens` : "—";
   contextLabels.append(contextName, contextAmount);
   const track = document.createElement("div");
   track.className = "progress-track";
@@ -519,7 +605,7 @@ function modelCard(target, instance) {
   slotHeading.className = "sub-label";
   slotHeading.textContent = "Live Slot Telemetrie";
   card.append(slotHeading);
-  if (!active) {
+  if (!active || offline) {
     const idle = document.createElement("div");
     idle.className = `slot-idle${lastRun ? " last-run" : ""}`;
     idle.textContent = lastRun
@@ -566,26 +652,44 @@ function modelCard(target, instance) {
 function renderModels(targets, logs = currentLogs, lpcacheStats = null) {
   currentTargets = targets;
   currentLogs = logs;
+  renderHostMetrics(targets);
+  renderHostMetrics(targets);
   modelsEl.replaceChildren();
   knownModels = targets.flatMap(target =>
-    (target.metrics?.data?.instances ?? []).map(instance => ({
-      ...instance,
-      targetName: target.name,
-      logSource: modelLogSource(instance.model || "llama.cpp"),
-    })).map(instance => ({ target, ...instance })),
+    (target.models ?? []).flatMap(model =>
+      (model.snapshot?.data?.instances ?? []).map(instance => ({
+        ...instance,
+        model: model.name,
+        modelId: model.id,
+        targetName: target.name,
+        modelKey: modelKey({ ...target, id: `${target.id}/${model.id}` }, model.name),
+        targetHosts: window.LldModelIdentity.targetHosts(target),
+        logSource: "",
+        sources: model.sources,
+        target: { ...target, id: `${target.id}/${model.id}` },
+      })),
+    ),
   );
   document.querySelector("#no-models").hidden = knownModels.length > 0;
 
   const options = [new Option("Alle Modelle anzeigen", "")];
+  const optionKeys = new Set();
   for (const model of knownModels) {
-    options.push(new Option(model.model, model.model));
+    if (!optionKeys.has(model.modelKey)) {
+      options.push(new Option(
+        `${model.model} · ${model.target.name}`,
+        model.modelKey,
+      ));
+      optionKeys.add(model.modelKey);
+    }
     modelsEl.append(modelCard(model.target, model));
   }
   renderLpcacheModels(lpcacheStats);
   modelFilterEl.replaceChildren(...options);
-  modelFilterEl.value = selectedModel;
-  filterStatusEl.textContent = selectedModel
-    ? `Filter: ${selectedModel}`
+  if (!optionKeys.has(selectedModelKey)) selectedModelKey = "";
+  modelFilterEl.value = selectedModelKey;
+  filterStatusEl.textContent = selectedModelKey
+    ? `Filter: ${selectedModelLabel()}`
     : "Filter: Alle Modelle";
 }
 
@@ -658,8 +762,8 @@ function renderLogs(logs) {
   if (!visibleLogs.length) {
     const empty = document.createElement("p");
     empty.className = "empty log-empty";
-    empty.textContent = selectedModel
-      ? `Keine Log-Einträge für ${selectedModel}.`
+    empty.textContent = selectedModelKey
+      ? `Keine Log-Einträge für ${selectedModelLabel()}.`
       : "Noch keine Logzeilen empfangen.";
     logsEl.append(empty);
     return;
@@ -671,7 +775,7 @@ function renderLogs(logs) {
     time.textContent = formatTime(item.event_time || item.received_at);
     const model = document.createElement("span");
     model.className = "log-model-tag";
-    model.textContent = sourceModel(item.app_name);
+    model.textContent = sourceModel(item.app_name, item.hostname);
     const message = document.createElement("span");
     message.className = "log-message";
     message.textContent = item.message;
@@ -681,11 +785,12 @@ function renderLogs(logs) {
 }
 
 function refreshLogs(logs = currentLogs) {
-  const modelLogs = selectedModel
-    ? logs.filter(item => item.app_name === modelLogSource(selectedModel))
+  const selected = knownModels.find(item => item.modelKey === selectedModelKey);
+  const visibleLogs = selected
+    ? logs.filter(item => matchesModelLog(selected.target, selected.model, item))
     : logs;
-  renderLogs(modelLogs.slice(0, 100));
-  renderErrors(modelLogs);
+  renderLogs(visibleLogs.slice(0, 100));
+  renderErrors(visibleLogs);
 }
 
 async function refresh() {
@@ -708,7 +813,7 @@ async function refresh() {
 }
 
 modelFilterEl.addEventListener("change", () => {
-  selectedModel = modelFilterEl.value;
+  selectedModelKey = modelFilterEl.value;
   refresh();
 });
 
@@ -719,7 +824,7 @@ devDataModeEl.addEventListener("change", () => {
   } catch {
     // Der Modus bleibt fuer diese Sitzung auch ohne lokalen Speicher nutzbar.
   }
-  selectedModel = "";
+  selectedModelKey = "";
   loadLpcacheDashboardLink();
   refresh();
 });
@@ -748,7 +853,16 @@ async function start() {
   activateView(initialView);
   await loadLpcacheDashboardLink();
   refresh();
-  window.setInterval(refresh, 2000);
+  let refreshInterval = 2000;
+  try {
+    const config = await fetchJson("/api/v1/config");
+    if (Number.isFinite(config.ui_refresh_interval) && config.ui_refresh_interval > 0) {
+      refreshInterval = config.ui_refresh_interval * 1000;
+    }
+  } catch {
+    // Keep a safe default if an older dashboard lacks the config endpoint.
+  }
+  window.setInterval(refresh, refreshInterval);
 }
 
 start();
