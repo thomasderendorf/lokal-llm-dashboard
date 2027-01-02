@@ -34,6 +34,12 @@ Live-Daten; der Schalter wechselt bewusst zur lokalen statischen Datenbank.
 Live-Dashboard- und LPCache-Endpunkte werden ausschließlich lesend abgefragt.
 `.dev.env`, `config/targets.toml` und Datenbankdateien werden nicht versioniert.
 
+## Docker
+
+Für das eigenständige Container-Image, Installation mit Compose, persistente
+SQLite-Daten, HTTPS/LPCache-Optionen, Updates und Rollback siehe
+[Docker-Betrieb und GHCR](docs/docker.md).
+
 `LLD_ALLOWED_IPV4_CIDRS` steuert die IPv4-Zulassungsliste der HTTP-Oberfläche;
 standardmäßig ist nur Loopback erlaubt. Die Anwendungssperre ersetzt keine
 Firewall. Für entfernte llama-server muss ausschließlich die Verbindung vom

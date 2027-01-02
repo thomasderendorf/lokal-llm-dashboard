@@ -11,7 +11,7 @@ import threading
 import tomllib
 from dataclasses import dataclass
 from urllib.parse import quote, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from dashboard.config import Settings
 from dashboard.metrics_agent import SlotNormalizer
@@ -101,16 +101,35 @@ def parse_pull_target(item: dict) -> PullTarget | None:
         ids.add(model_id)
         models.append(PullModel(model_id, name.strip(), route))
     api_key_env = item.get("api_key_env")
-    if api_key_env is not None and not isinstance(api_key_env, str):
-        return None
+    if api_key_env is not None:
+        if (
+            not isinstance(api_key_env, str)
+            or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env) is None
+            or parsed.scheme != "https"
+        ):
+            return None
     return PullTarget(target_id, url.rstrip("/"), tuple(models), health_path, api_key_env)
+
+
+class RejectRedirectHandler(HTTPRedirectHandler):
+    """Do not forward credentials to any redirect destination."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def open_request(request: Request, timeout: float, token: str | None = None):
+    if token:
+        # urllib's default redirect handler can replay Authorization at a new URL.
+        return build_opener(RejectRedirectHandler).open(request, timeout=timeout)
+    return urlopen(request, timeout=timeout)
 
 
 def fetch_json(url: str, timeout: float, token: str | None = None):
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    with urlopen(Request(url, headers=headers), timeout=timeout) as response:
+    with open_request(Request(url, headers=headers), timeout, token) as response:
         body = response.read(MAX_PULL_RESPONSE_BYTES + 1)
     if len(body) > MAX_PULL_RESPONSE_BYTES:
         raise ValueError(f"Response from {url} exceeds size limit")
@@ -121,7 +140,7 @@ def fetch_text(url: str, timeout: float, token: str | None = None) -> str:
     headers = {"Accept": "text/plain; version=0.0.4"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    with urlopen(Request(url, headers=headers), timeout=timeout) as response:
+    with open_request(Request(url, headers=headers), timeout, token) as response:
         body = response.read(MAX_PULL_RESPONSE_BYTES + 1)
     if len(body) > MAX_PULL_RESPONSE_BYTES:
         raise ValueError(f"Response from {url} exceeds size limit")

@@ -1,0 +1,36 @@
+services:
+  dashboard:
+    image: ${DASHBOARD_IMAGE:?Set DASHBOARD_IMAGE to a versioned GHCR image or digest}
+    container_name: lokal-llm-dashboard
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - path: ./secrets/targets.env
+        required: false
+        format: raw
+    environment:
+      LLD_HOST: 0.0.0.0
+      LLD_PORT: "8000"
+      LLD_ALLOWED_IPV4_CIDRS: ${LLD_ALLOWED_IPV4_CIDRS:?Set the exact IPv4 CIDR(s) observed by the container}
+      LLD_SYSLOG_HOST: 0.0.0.0
+      LLD_SYSLOG_PORT: "5514"
+      LLD_TARGETS: /app/config/targets.toml
+      LLD_DATABASE: /data/dashboard.sqlite3
+    ports:
+      - "${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:8000:8000"
+      - "${SYSLOG_BIND_ADDRESS:-127.0.0.1}:5514:5514"
+      # HTTPS is optional. Add a certificate mount and the LLD_HTTPS_* settings
+      # below, then publish 8443 only when the TLS listener is configured.
+      # - "${HTTPS_BIND_ADDRESS:-127.0.0.1}:8443:8443"
+    volumes:
+      - ./config/targets.toml:/app/config/targets.toml:ro
+      - ./data:/data
+      # Optional HTTPS configuration:
+      # - ./certs:/run/certs:ro
+    stop_grace_period: 15s

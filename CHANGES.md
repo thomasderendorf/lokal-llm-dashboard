@@ -2,6 +2,17 @@
 
 ## Unveröffentlicht
 
+- Eigenständiges, unprivilegiertes Container-Image mit Healthcheck und Compose-
+  Betriebsbeispiel ergänzt. PR-CI prüft Änderungen; GHCR veröffentlicht nur
+  nach erfolgreichen Tests bei strikt validierten SemVer-Tags ein
+  versioniertes Image samt Digest, ohne `latest`. Installations-, SQLite-
+  Übernahme-, Backup-, Update- und Rollback-Hinweise ergänzt. Build-Kontext
+  schließt lokale Geheimnisse, Zertifikate und persistente Daten aus; optionale
+  Target-Tokens werden zur Laufzeit aus einer geschützten Env-Datei injiziert.
+  Healthcheck bleibt bei enger API-Allowlist lokal nutzbar; authentifizierte
+  Pulls erfordern HTTPS mit Zertifikatsprüfung und folgen keinen Redirects;
+  HTTP bleibt nur für anonyme Targets zulässig. Python-Basis und Build-Backend
+  sind fest gepinnt.
 - Metrik-Erfassung auf zentralen Pull umgestellt; Targets konfigurieren ihre
   llama-server-Endpunkte und Pull-Abstände.
 - Push-API, Push-Token-Konfiguration, Metrik-Push-Agent und Windows-HTTPS-
