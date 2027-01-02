@@ -231,6 +231,7 @@ route_model = "fixture"
                     "-keyout", str(cert_dir / "key.pem"),
                     "-out", str(cert_dir / "cert.pem"),
                     "-days", "1", "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
                 ],
                 check=True,
                 capture_output=True,
@@ -243,8 +244,6 @@ route_model = "fixture"
             http_port = mapped_port(name, 8000)
             syslog_port = mapped_port(name, 5514)
             base = f"http://127.0.0.1:{http_port}"
-            status, health = http_json(f"{base}/healthz")
-            assert status == 200 and health == {"status": "ok"}
 
             def pulled_snapshot():
                 targets_response = http_json(f"{base}/api/v1/targets")[1]
@@ -291,11 +290,13 @@ route_model = "fixture"
             wait_healthy(second_name)
             assert_container_image(second_name, after_image)
             https_port = mapped_port(second_name, 8443)
-            tls = ssl._create_unverified_context()
-            status, health = http_json(
-                f"https://127.0.0.1:{https_port}/healthz", context=tls
+            tls = ssl.create_default_context(cafile=str(cert_dir / "cert.pem"))
+            status, config = http_json(
+                f"https://127.0.0.1:{https_port}/api/v1/config",
+                context=tls,
             )
-            assert status == 200 and health == {"status": "ok"}
+            assert status == 200
+            assert config == {"pull_interval": 1, "ui_refresh_interval": 2}
             status, cache = http_json(
                 f"http://127.0.0.1:{mapped_port(second_name, 8000)}"
                 "/api/v1/lpcache/stats"
